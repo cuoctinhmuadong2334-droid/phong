@@ -32,6 +32,11 @@ const telLink = (p) => (p ? `tel:${String(p).replace(/\s/g, '')}` : '#');
 const zaloLink = (p) => (p ? `https://zalo.me/${String(p).replace(/\D/g, '')}` : '#');
 const mapLink = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q || '')}`;
 const origin = location.origin;
+const DEMO = !!window.DEMO;
+// Link trang khách: bản thật dùng /c/<token>, /p/<token>; bản demo mở ngay trong app
+const publicLink = (type, token) => (DEMO ? `${location.href.split('#')[0]}#/guest/${type}/${token}` : `${origin}/${type}/${token}`);
+const publicHref = (type, token) => (DEMO ? `#/guest/${type}/${token}` : `/${type}/${token}`);
+const newTab = DEMO ? '' : 'target="_blank" rel="noopener"';
 
 const ICONS = {
   home: '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/>',
@@ -281,7 +286,8 @@ async function renderLogin() {
     <form id="loginForm"><div class="form-error hidden"></div>
     <div class="field"><label>Tên đăng nhập</label><input name="username" autocomplete="username" autocapitalize="none" required></div>
     <div class="field"><label>Mật khẩu</label><input name="password" type="password" autocomplete="current-password" required></div>
-    <button class="btn block">Đăng nhập</button></form></div>`;
+    <button class="btn block">Đăng nhập</button></form>
+    ${DEMO ? '<p class="small muted" style="margin-top:16px">Bản dùng thử: quản lý <b>phong</b> / <b>123456</b> · ekip <b>khoa</b> / <b>123456</b></p>' : ''}</div>`;
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -319,7 +325,7 @@ function showItem(s) {
     if (s.price) chips.push(`<span class="badge ${s.paid >= s.price ? 'green' : s.paid > 0 ? 'blue' : 'gray'}">${moneyShort(s.paid)}/${moneyShort(s.price)}</span>`);
     if (s.contract_status) chips.push(badge({ draft: ['HĐ nháp', 'gray'], sent: ['HĐ chờ ký', 'amber'], signed: ['HĐ đã ký', 'green'] }, s.contract_status));
   }
-  return `<button class="show" onclick="go('#/show/${s.id}')">
+  return `<button class="show" data-href="#/show/${s.id}">
     <div class="datebox ${cls}"><div class="m">${WD[d.getDay()]}</div><div class="d">${d.getDate()}</div><div class="m">Th${d.getMonth() + 1}</div></div>
     <div class="body"><div class="title">${esc(s.title)}</div>
       <div class="meta">${timeRange(s) ? `<span>${icon('clock')}${esc(timeRange(s))}</span>` : ''}${s.location ? `<span>${icon('pin')}${esc(s.location)}</span>` : ''}${s.customer_name ? `<span>${icon('user')}${esc(s.customer_name)}</span>` : ''}</div>
@@ -347,22 +353,22 @@ async function dashboardAdmin() {
     <div class="stats">
       <div class="stat hero"><div class="l">Doanh thu ${monthLabel(d.month).toLowerCase()} · ${st.shows} show</div><div class="v">${money(st.revenue)}</div>
         <div class="x">Đã thu ${money(st.collected)} (${pct}%)</div><div class="progress"><i style="width:${pct}%"></i></div></div>
-      <button class="stat" onclick="go('#/payments')"><div class="l">Chờ thu</div><div class="v amber">${moneyShort(st.pending_amount)}</div><div class="x">${st.pending_count} yêu cầu thanh toán</div></button>
-      <button class="stat" onclick="go('#/contracts')"><div class="l">Hợp đồng chưa ký</div><div class="v">${st.unsigned}</div><div class="x">bấm để xem</div></button>
-      <button class="stat" onclick="go('#/inventory?tab=rentals')"><div class="l">Đồ đang cho thuê</div><div class="v">${st.rentals_out}</div><div class="x">Giữ cọc ${moneyShort(st.deposit_holding)}</div></button>
-      <button class="stat" onclick="go('#/payroll')"><div class="l">Lương ekip tháng</div><div class="v">${moneyShort(st.payroll_total)}</div><div class="x">Đã trả ${moneyShort(st.payroll_paid)}</div></button>
+      <button class="stat" data-href="#/payments"><div class="l">Chờ thu</div><div class="v amber">${moneyShort(st.pending_amount)}</div><div class="x">${st.pending_count} yêu cầu thanh toán</div></button>
+      <button class="stat" data-href="#/contracts"><div class="l">Hợp đồng chưa ký</div><div class="v">${st.unsigned}</div><div class="x">bấm để xem</div></button>
+      <button class="stat" data-href="#/inventory?tab=rentals"><div class="l">Đồ đang cho thuê</div><div class="v">${st.rentals_out}</div><div class="x">Giữ cọc ${moneyShort(st.deposit_holding)}</div></button>
+      <button class="stat" data-href="#/payroll"><div class="l">Lương ekip tháng</div><div class="v">${moneyShort(st.payroll_total)}</div><div class="x">Đã trả ${moneyShort(st.payroll_paid)}</div></button>
     </div>
     <div class="quick">
-      <button onclick="showForm()">${icon('camera')}Thêm show</button>
-      <button onclick="go('#/calendar')">${icon('calendar')}Lịch</button>
-      <button onclick="rentalForm()">${icon('shirt')}Cho thuê đồ</button>
-      <button onclick="go('#/report')">${icon('chart')}Báo cáo</button>
+      <button data-do="show">${icon('camera')}Thêm show</button>
+      <button data-href="#/calendar">${icon('calendar')}Lịch</button>
+      <button data-do="rental">${icon('shirt')}Cho thuê đồ</button>
+      <button data-href="#/report">${icon('chart')}Báo cáo</button>
     </div>
     ${alerts.length ? `<div class="section-title"><h2>Cần xử lý (${alerts.length})</h2></div><div class="list">${alerts.map((a) =>
       `<button class="alert" data-go="${esc(a.go)}"><span class="dot" style="background:${a.c}"></span><div class="grow" style="min-width:0"><div class="t" style="font-weight:600">${esc(a.t)}</div><div class="s muted small">${esc(a.s)}</div></div>${icon('chevron', 'muted')}</button>`).join('')}</div>` : ''}
     <div class="section-title"><h2>Hôm nay · ${fmtDate(today())}</h2></div>
     ${showList(d.today, 'Hôm nay không có show')}
-    <div class="section-title"><h2>Sắp tới (14 ngày)</h2><button class="link" onclick="go('#/shows')">Xem tất cả</button></div>
+    <div class="section-title"><h2>Sắp tới (14 ngày)</h2><button class="link" data-href="#/shows">Xem tất cả</button></div>
     ${showList(d.upcoming, 'Không có show nào sắp tới')}`;
   $$('[data-go]', view()).forEach((b) => (b.onclick = () => (b.dataset.go.startsWith('pay:') ? paymentModal(Number(b.dataset.go.slice(4))) : go(b.dataset.go))));
 }
@@ -380,7 +386,7 @@ async function dashboardMember() {
     ${invites.length ? `<div class="section-title"><h2>Lời mời đi show (${invites.length})</h2></div>
       <div class="list">${invites.map((s) => `<div class="row" style="flex-wrap:wrap"><div class="grow"><div class="t">${esc(s.title)}</div>
         <div class="s">${fmtDateLong(s.date)} ${esc(timeRange(s))} · ${esc(s.my_assignment.role || '')} · ${money(s.my_assignment.fee)}</div></div>
-        <div class="btn-row" style="width:100%"><button class="btn sm danger" data-resp="declined" data-id="${s.my_assignment.id}">Từ chối</button><button class="btn sm success" data-resp="accepted" data-id="${s.my_assignment.id}">${icon('check')} Nhận show</button><button class="btn sm secondary" onclick="go('#/show/${s.id}')">Chi tiết</button></div></div>`).join('')}</div>` : ''}
+        <div class="btn-row" style="width:100%"><button class="btn sm danger" data-resp="declined" data-id="${s.my_assignment.id}">Từ chối</button><button class="btn sm success" data-resp="accepted" data-id="${s.my_assignment.id}">${icon('check')} Nhận show</button><button class="btn sm secondary" data-href="#/show/${s.id}">Chi tiết</button></div></div>`).join('')}</div>` : ''}
     <div class="section-title"><h2>Lịch sắp tới của tôi</h2></div>
     ${showList(d.upcoming, 'Chưa có show nào được giao')}`;
   bindRespond(view());
@@ -409,7 +415,7 @@ ROUTES.calendar = async () => {
     <div class="cal">${['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'].map((w) => `<div class="wd">${w}</div>`).join('')}
       ${days.map((d) => `<button data-d="${d}" class="${d.slice(0, 7) !== calMonth ? 'out' : ''} ${d === today() ? 'today' : ''} ${d === calSel ? 'sel' : ''}">${Number(d.slice(8))}
         <span class="dots">${(byDay[d] || []).slice(0, 4).map((s) => `<i class="${dotColor(s)}"></i>`).join('')}</span></button>`).join('')}</div>
-    <div class="section-title"><h2>${fmtDateLong(calSel)}</h2>${isAdmin() ? `<button class="link" onclick="showForm({date:'${calSel}'})">+ Thêm show</button>` : ''}</div>
+    <div class="section-title"><h2>${fmtDateLong(calSel)}</h2>${isAdmin() ? `<button class="link" data-do="show" data-date="${calSel}">+ Thêm show</button>` : ''}</div>
     ${showList(byDay[calSel] || [], 'Ngày này trống lịch')}
     <p class="small muted" style="text-align:center">Tháng này: ${shows.filter((s) => s.date.startsWith(calMonth) && s.status !== 'cancelled').length} show</p>`;
   $$('[data-m]', view()).forEach((b) => (b.onclick = () => { calMonth = addMonth(calMonth, Number(b.dataset.m)); calSel = calMonth === today().slice(0, 7) ? today() : calMonth + '-01'; reload(); }));
@@ -511,7 +517,7 @@ ROUTES.show = async ([id]) => {
     </div>
     ${c ? `<div class="list"><div class="row">${avatar(c.name, c.id)}<div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${esc(c.phone || 'Chưa có SĐT')}</div></div>
       ${c.phone ? `<a class="icon-btn" href="${telLink(c.phone)}">${icon('phone')}</a><a class="icon-btn" href="${zaloLink(c.phone)}" target="_blank" rel="noopener">${icon('msg')}</a>` : ''}
-      <button class="icon-btn" onclick="go('#/customer/${c.id}')">${icon('chevron')}</button></div></div>` : ''}
+      <button class="icon-btn" data-href="#/customer/${c.id}">${icon('chevron')}</button></div></div>` : ''}
 
     <div class="card">
       <div class="money-row"><span class="muted">Giá trị show</span><b>${money(s.price)}</b></div>
@@ -537,7 +543,7 @@ ROUTES.show = async ([id]) => {
       <button class="row" data-act="contract" style="color:var(--accent);font-weight:650">${icon('file')} Tạo hợp đồng từ mẫu</button></div>
 
     <div class="section-title"><h2>Thuê đồ</h2></div>
-    <div class="list">${s.rentals.map((r) => `<button class="row" onclick="go('#/rental/${r.id}')"><div class="grow"><div class="t">Phiếu thuê #${r.id}</div><div class="s">${fmtDate(r.start_date)} → ${fmtDate(r.due_date)}</div></div><div class="r"><b>${money(r.deposit_amount)}</b>${badge(DEPOSIT_STATUS, r.deposit_status)}</div></button>`).join('')}
+    <div class="list">${s.rentals.map((r) => `<button class="row" data-href="#/rental/${r.id}"><div class="grow"><div class="t">Phiếu thuê #${r.id}</div><div class="s">${fmtDate(r.start_date)} → ${fmtDate(r.due_date)}</div></div><div class="r"><b>${money(r.deposit_amount)}</b>${badge(DEPOSIT_STATUS, r.deposit_status)}</div></button>`).join('')}
       <button class="row" data-act="rental" style="color:var(--accent);font-weight:650">${icon('shirt')} Cho khách thuê đồ</button></div>
 
     <div class="section-title"><h2>Chi phí phát sinh</h2></div>
@@ -668,7 +674,7 @@ function paymentForm(values) {
 }
 async function paymentModal(id) {
   const p = await api(`/payments/${id}/qr`);
-  const link = `${origin}/p/${p.token}`;
+  const link = publicLink('p', p.token);
   const msg = `Chào anh/chị ${p.customer_name || ''},\n${p.studio_name || ''} gửi yêu cầu ${PAY_KIND[p.kind].toLowerCase()} ${money(p.amount)}${p.show_title ? ` cho show "${p.show_title}"${p.show_date ? ' ngày ' + fmtDate(p.show_date) : ''}` : ''}.${p.due_date ? `\nHạn thanh toán: ${fmtDate(p.due_date)}.` : ''}\nAnh/chị quét mã VietQR tại link sau để chuyển khoản nhanh (đã điền sẵn số tiền & nội dung):\n${link}\nCảm ơn anh/chị ạ!`;
   const m = modal({
     title: `${PAY_KIND[p.kind]} · ${money(p.amount)}`,
@@ -683,7 +689,7 @@ async function paymentModal(id) {
       </div>
       <div class="btn-row" style="margin-bottom:8px"><button class="btn soft" data-a="msg">${icon('msg')} Gửi tin nhắc cọc</button><button class="btn secondary" data-a="link">${icon('link')} Copy link</button></div>
       ${p.status === 'pending' ? `<button class="btn success block" data-a="paid" style="margin-bottom:8px">${icon('check')} Xác nhận đã nhận tiền</button>` : `<button class="btn secondary block" data-a="unpaid" style="margin-bottom:8px">Đánh dấu chưa nhận</button>`}
-      <div class="btn-row"><a class="btn secondary" href="${link}" target="_blank" rel="noopener">Xem trang khách</a>${p.status === 'pending' ? `<button class="btn secondary" data-a="cancel">Hủy yêu cầu</button>` : ''}<button class="btn danger" data-a="delete">${icon('trash')}</button></div>`,
+      <div class="btn-row"><a class="btn secondary" href="${publicHref('p', p.token)}" ${newTab} data-close>Xem trang khách</a>${p.status === 'pending' ? `<button class="btn secondary" data-a="cancel">Hủy yêu cầu</button>` : ''}<button class="btn danger" data-a="delete">${icon('trash')}</button></div>`,
   });
   $$('[data-c]', m.el).forEach((b) => (b.onclick = () => copy(b.dataset.c)));
   const acts = {
@@ -728,16 +734,16 @@ async function contractCreate(show) {
 }
 ROUTES.contract = async ([id]) => {
   const k = await api(`/contracts/${id}`);
-  const link = `${origin}/c/${k.token}`;
-  setHeader(k.title, { back: true, actions: [{ icon: 'printer', label: 'In', onClick: () => window.print() }] });
+  const link = publicLink('c', k.token);
+  setHeader(k.title, { back: true, actions: DEMO ? [] : [{ icon: 'printer', label: 'In', onClick: () => window.print() }] });
   const msg = `Chào anh/chị ${k.customer_name || ''},\n${S.settings.studio_name || ''} gửi hợp đồng "${k.title}".\nAnh/chị xem và ký online tại đây (ký trực tiếp trên điện thoại):\n${link}\nCảm ơn anh/chị ạ!`;
   view().innerHTML = `
     <div class="card no-print"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px">${badge(CONTRACT_STATUS, k.status)}
-      ${k.show_id ? `<button class="btn sm secondary" onclick="go('#/show/${k.show_id}')">${esc(k.show_title || 'Xem show')}</button>` : ''}</div>
+      ${k.show_id ? `<button class="btn sm secondary" data-href="#/show/${k.show_id}">${esc(k.show_title || 'Xem show')}</button>` : ''}</div>
       ${k.status === 'draft' ? `<p class="small muted">Hợp đồng nháp – kiểm tra nội dung rồi bấm "Gửi khách ký". Khách sẽ nhận link để ký online.</p>` : ''}
       <div class="btn-row" style="margin-top:10px">
         ${k.status !== 'signed' ? `<button class="btn" data-a="send">${icon('send')} ${k.status === 'sent' ? 'Gửi lại link' : 'Gửi khách ký'}</button><button class="btn secondary" data-a="edit">${icon('edit')} Sửa</button>` : ''}
-        ${k.status !== 'draft' ? `<a class="btn secondary" href="${link}" target="_blank" rel="noopener">${icon('link')} Mở link</a>` : ''}
+        ${k.status !== 'draft' ? `<a class="btn secondary" href="${publicHref('c', k.token)}" ${newTab}>${icon('link')} ${DEMO ? 'Xem trang khách ký' : 'Mở link'}</a>` : ''}
       </div></div>
     <div class="card"><div class="contract-body">${esc(k.body)}</div>
       ${k.status === 'signed' ? `<div style="margin-top:20px;display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center">
@@ -759,7 +765,7 @@ const TEMPLATE_VARS = ['studio_name', 'studio_phone', 'studio_address', 'custome
 ROUTES.contracts = async (_, q) => {
   const tab = q.get('tab') || 'list';
   setHeader('Hợp đồng', { back: true, actions: tab === 'templates' ? [{ icon: 'plus', label: 'Thêm mẫu', primary: true, onClick: () => templateForm() }] : [] });
-  const seg = `<div class="seg"><button class="${tab === 'list' ? 'on' : ''}" onclick="go('#/contracts')">Hợp đồng</button><button class="${tab === 'templates' ? 'on' : ''}" onclick="go('#/contracts?tab=templates')">Mẫu hợp đồng</button></div>`;
+  const seg = `<div class="seg"><button class="${tab === 'list' ? 'on' : ''}" data-href="#/contracts">Hợp đồng</button><button class="${tab === 'templates' ? 'on' : ''}" data-href="#/contracts?tab=templates">Mẫu hợp đồng</button></div>`;
   if (tab === 'templates') {
     const tpls = await api('/templates');
     view().innerHTML = seg + `<div class="list">${tpls.map((t) => `<button class="row" data-t="${t.id}">${icon('file')}<div class="grow"><div class="t">${esc(t.name)}</div><div class="s">${esc(t.body.slice(0, 80))}</div></div>${icon('chevron', 'muted')}</button>`).join('') || '<div class="empty">Chưa có mẫu</div>'}</div>
@@ -788,7 +794,7 @@ ROUTES.team = async () => {
   const active = us.filter((u) => u.active), inactive = us.filter((u) => !u.active);
   const row = (u) => `<button class="row" data-u="${u.id}">${avatar(u.name, u.id)}<div class="grow"><div class="t">${esc(u.name)} ${u.role === 'admin' ? '<span class="badge violet">Quản lý</span>' : ''}</div>
     <div class="s">${esc(u.skills || '—')} · @${esc(u.username)}${u.phone ? ' · ' + esc(u.phone) : ''}</div></div><div class="r">${u.default_fee ? `<b>${moneyShort(u.default_fee)}</b>/show` : ''}</div></button>`;
-  view().innerHTML = `<div class="seg"><button class="on">Thành viên</button><button onclick="go('#/payroll')">Lương tháng</button></div>
+  view().innerHTML = `<div class="seg"><button class="on">Thành viên</button><button data-href="#/payroll">Lương tháng</button></div>
     <div class="list">${active.map(row).join('') || '<div class="empty">Chưa có thành viên</div>'}</div>
     ${inactive.length ? `<div class="section-title"><h2>Đã nghỉ / khóa</h2></div><div class="list">${inactive.map(row).join('')}</div>` : ''}
     <p class="small muted">Mỗi thành viên có tài khoản riêng để xem lịch, nhận/từ chối show và xem thu nhập của mình.</p>`;
@@ -821,7 +827,7 @@ let payMonth = today().slice(0, 7);
 ROUTES.payroll = async () => {
   setHeader('Lương ekip', { back: false });
   const d = await api(`/payroll?month=${payMonth}`);
-  view().innerHTML = `<div class="seg"><button onclick="go('#/team')">Thành viên</button><button class="on">Lương tháng</button></div>
+  view().innerHTML = `<div class="seg"><button data-href="#/team">Thành viên</button><button class="on">Lương tháng</button></div>
     <div class="cal-head"><button class="icon-btn" data-m="-1">${icon('back')}</button><b>${monthLabel(d.month)}</b><button class="icon-btn" data-m="1">${icon('chevron')}</button></div>
     <div class="stats" style="margin-bottom:12px"><div class="stat"><div class="l">Tổng lương</div><div class="v">${money(d.total)}</div></div>
       <div class="stat"><div class="l">Còn phải trả</div><div class="v ${d.total - d.paid > 0 ? 'amber' : 'green'}">${money(d.total - d.paid)}</div></div></div>
@@ -867,7 +873,7 @@ ROUTES.mypay = async () => {
   const d = await api(`/my/payroll?month=${payMonth}`);
   view().innerHTML = `<div class="cal-head"><button class="icon-btn" data-m="-1">${icon('back')}</button><b>${monthLabel(d.month)}</b><button class="icon-btn" data-m="1">${icon('chevron')}</button></div>
     <div class="stats" style="margin-bottom:12px"><div class="stat hero"><div class="l">Tổng thu nhập · ${d.items.length} show</div><div class="v">${money(d.total)}</div><div class="x">Đã nhận ${money(d.paid)} · Còn ${money(d.remaining)}</div></div></div>
-    <div class="list">${d.items.map((i) => `<button class="row" onclick="go('#/show/${i.show_id}')"><div class="grow"><div class="t">${esc(i.title)}</div><div class="s">${fmtDate(i.date)} · ${esc(i.role || '')}</div></div><div class="r"><b>${money(i.fee)}</b>${badge(ASG_STATUS, i.status)}</div></button>`).join('') || '<div class="empty">Tháng này chưa có show</div>'}</div>
+    <div class="list">${d.items.map((i) => `<button class="row" data-href="#/show/${i.show_id}"><div class="grow"><div class="t">${esc(i.title)}</div><div class="s">${fmtDate(i.date)} · ${esc(i.role || '')}</div></div><div class="r"><b>${money(i.fee)}</b>${badge(ASG_STATUS, i.status)}</div></button>`).join('') || '<div class="empty">Tháng này chưa có show</div>'}</div>
     ${d.adjustments.length ? `<div class="section-title"><h2>Thưởng / khấu trừ</h2></div><div class="list">${d.adjustments.map((a) => `<div class="row"><div class="grow"><div class="t">${esc(a.note || '')}</div></div><b class="${a.amount > 0 ? 'green' : 'red'}">${money(a.amount)}</b></div>`).join('')}</div>` : ''}
     ${d.payments.length ? `<div class="section-title"><h2>Đã nhận</h2></div><div class="list">${d.payments.map((p) => `<div class="row"><div class="grow"><div class="t">${fmtDT(p.paid_at)}</div><div class="s">${esc(p.note || '')}</div></div><b class="green">${money(p.amount)}</b></div>`).join('')}</div>` : ''}`;
   $$('[data-m]', view()).forEach((b) => (b.onclick = () => { payMonth = addMonth(payMonth, Number(b.dataset.m)); reload(); }));
@@ -882,7 +888,7 @@ ROUTES.customers = async () => {
   const render = () => {
     const q = custQ.toLowerCase();
     const f = rows.filter((c) => !q || `${c.name} ${c.phone || ''}`.toLowerCase().includes(q));
-    $('#res').innerHTML = `<div class="list">${f.map((c) => `<button class="row" onclick="go('#/customer/${c.id}')">${avatar(c.name, c.id)}<div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${esc(c.phone || '')}${c.address ? ' · ' + esc(c.address) : ''}</div></div><div class="r"><b>${c.show_count} show</b>${moneyShort(c.paid_total)}</div></button>`).join('') || '<div class="empty">Không có khách hàng</div>'}</div>`;
+    $('#res').innerHTML = `<div class="list">${f.map((c) => `<button class="row" data-href="#/customer/${c.id}">${avatar(c.name, c.id)}<div class="grow"><div class="t">${esc(c.name)}</div><div class="s">${esc(c.phone || '')}${c.address ? ' · ' + esc(c.address) : ''}</div></div><div class="r"><b>${c.show_count} show</b>${moneyShort(c.paid_total)}</div></button>`).join('') || '<div class="empty">Không có khách hàng</div>'}</div>`;
   };
   $('#q').oninput = (e) => { custQ = e.target.value; render(); };
   render();
@@ -917,16 +923,16 @@ ROUTES.customer = async ([id]) => {
 ROUTES.inventory = async (_, q) => {
   const tab = q.get('tab') || 'items';
   setHeader('Kho đồ', { back: true, actions: [{ icon: 'plus', label: 'Thêm', primary: true, onClick: () => (tab === 'items' ? itemForm() : rentalForm()) }] });
-  const seg = `<div class="seg"><button class="${tab === 'items' ? 'on' : ''}" onclick="go('#/inventory')">Kho đồ</button><button class="${tab === 'rentals' ? 'on' : ''}" onclick="go('#/inventory?tab=rentals')">Phiếu thuê & cọc</button></div>`;
+  const seg = `<div class="seg"><button class="${tab === 'items' ? 'on' : ''}" data-href="#/inventory">Kho đồ</button><button class="${tab === 'rentals' ? 'on' : ''}" data-href="#/inventory?tab=rentals">Phiếu thuê & cọc</button></div>`;
   if (tab === 'rentals') {
     const rows = await api('/rentals');
     const out = rows.filter((r) => r.status === 'out');
     const holding = out.reduce((t, r) => t + r.deposit_amount, 0);
-    const rr = (r) => `<button class="row" onclick="go('#/rental/${r.id}')"><div class="grow"><div class="t">#${r.id} · ${esc(r.customer_name || 'Khách')}</div><div class="s">${esc(r.items_text || '')}</div>
+    const rr = (r) => `<button class="row" data-href="#/rental/${r.id}"><div class="grow"><div class="t">#${r.id} · ${esc(r.customer_name || 'Khách')}</div><div class="s">${esc(r.items_text || '')}</div>
       <div class="s ${r.status === 'out' && r.due_date < today() ? 'red' : ''}">${fmtDate(r.start_date)} → ${fmtDate(r.due_date)}${r.status === 'out' && r.due_date < today() ? ' · QUÁ HẠN' : ''}</div></div>
       <div class="r"><b>${money(r.deposit_amount)}</b>${badge(DEPOSIT_STATUS, r.deposit_status)}</div></button>`;
     view().innerHTML = seg + `<div class="stats" style="margin-bottom:12px"><div class="stat"><div class="l">Phiếu đang thuê</div><div class="v">${out.length}</div></div><div class="stat"><div class="l">Tiền cọc đang giữ</div><div class="v amber">${moneyShort(holding)}</div></div></div>
-      <div class="section-title"><h2>Đang cho thuê</h2><button class="link" onclick="rentalForm()">+ Phiếu thuê</button></div><div class="list">${out.map(rr).join('') || '<div class="empty">Không có đồ đang cho thuê</div>'}</div>
+      <div class="section-title"><h2>Đang cho thuê</h2><button class="link" data-do="rental">+ Phiếu thuê</button></div><div class="list">${out.map(rr).join('') || '<div class="empty">Không có đồ đang cho thuê</div>'}</div>
       <div class="section-title"><h2>Đã trả</h2></div><div class="list">${rows.filter((r) => r.status === 'returned').map(rr).join('') || '<div class="empty">Chưa có</div>'}</div>`;
     return;
   }
@@ -1048,7 +1054,7 @@ ROUTES.more = async () => {
   view().innerHTML = `<div class="more-grid">${items.map(([h, ic, l, c]) => `<a href="${h}"><span class="ic" style="background:${c}1a;color:${c}">${icon(ic)}</span>${l}</a>`).join('')}</div>
     <div class="section-title"><h2>Tài khoản</h2></div>
     <div class="list"><a class="row" href="#/account">${avatar(S.user.name, S.user.id)}<div class="grow"><div class="t">${esc(S.user.name)}</div><div class="s">@${esc(S.user.username)} · Quản lý</div></div>${icon('chevron', 'muted')}</a>
-      <a class="row" href="/api/export" download>${icon('download')}<div class="grow"><div class="t">Sao lưu dữ liệu (JSON)</div></div></a>
+      ${DEMO ? '' : `<a class="row" href="/api/export" download>${icon('download')}<div class="grow"><div class="t">Sao lưu dữ liệu (JSON)</div></div></a>`}
       <button class="row" id="logout" style="color:var(--red)">${icon('logout')}<div class="grow"><div class="t" style="color:var(--red)">Đăng xuất</div></div></button></div>`;
   $('#logout').onclick = logout;
 };
@@ -1101,8 +1107,23 @@ ROUTES.account = async () => {
   $$('[data-a]', view()).forEach((b) => (b.onclick = acts[b.dataset.a]));
 };
 
-// expose cho onclick inline
-Object.assign(window, { go, showForm, rentalForm });
+// Trang khách hàng xem (bản demo mở trong app để thử ký hợp đồng / quét QR)
+ROUTES.guest = async ([type, token]) => {
+  setHeader(type === 'c' ? 'Khách ký hợp đồng' : 'Khách quét mã cọc', { back: true });
+  view().innerHTML = `<div class="warn-box" style="margin:0 0 12px">Đây là trang khách hàng thấy khi mở link bạn gửi qua Zalo/Messenger.</div><div id="guestRoot"></div>`;
+  await window.renderPublic($('#guestRoot'), type, token);
+};
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { });
+// Điều hướng / hành động qua data-attribute (không dùng onclick inline)
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-href],[data-do]');
+  if (!t) return;
+  if (t.dataset.href) return go(t.dataset.href);
+  if (t.dataset.do === 'show') showForm(t.dataset.date ? { date: t.dataset.date } : {});
+  if (t.dataset.do === 'rental') rentalForm();
+});
+// expose cho onclick inline
+Object.assign(window, { go, showForm, rentalForm, __boot: boot });
+
+if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { });
 boot();

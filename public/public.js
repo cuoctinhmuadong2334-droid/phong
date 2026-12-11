@@ -1,3 +1,5 @@
+// Trang dành cho KHÁCH – bọc trong hàm để không đụng biến của app.js khi chạy chung (bản demo)
+(() => {
 'use strict';
 // Trang dành cho KHÁCH: /c/<token> ký hợp đồng, /p/<token> quét mã VietQR
 const $ = (s, el = document) => el.querySelector(s);
@@ -6,8 +8,8 @@ const money = (n) => (Number(n) || 0).toLocaleString('vi-VN') + 'đ';
 const fmtDate = (s) => (s ? s.slice(0, 10).split('-').reverse().join('/') : '');
 const fmtDT = (s) => (s ? `${s.slice(11, 16)} ${fmtDate(s)}` : '');
 const KIND = { deposit: 'Đặt cọc', final: 'Thanh toán còn lại', rental_deposit: 'Cọc giữ đồ', other: 'Thanh toán' };
-const root = $('#root');
-const [, type, token] = location.pathname.split('/');
+const ICON = window.DEMO ? 'icon.svg' : '/icon.svg';
+const payHref = (t) => (window.DEMO ? `#/guest/p/${t}` : `/p/${t}`);
 
 function toast(msg, err) {
   const t = $('#toast'); t.innerHTML = `<div class="${err ? 'err' : ''}">${esc(msg)}</div>`;
@@ -22,9 +24,9 @@ async function get(url) {
   if (!r.ok) throw new Error(d.error || 'Không tải được dữ liệu');
   return d;
 }
-const brand = (d, sub) => `<div class="brand"><img src="/icon.svg" alt=""><div><b>${esc(d.studio_name || 'Studio')}</b><span class="small muted">${esc(sub)}</span></div></div>`;
+const brand = (d, sub) => `<div class="brand"><img src="${ICON}" alt=""><div><b>${esc(d.studio_name || 'Studio')}</b><span class="small muted">${esc(sub)}</span></div></div>`;
 
-async function paymentPage() {
+async function paymentPage(root, token) {
   const d = await get(`/api/public/payments/${token}`);
   document.title = `${KIND[d.kind]} ${money(d.amount)} – ${d.studio_name || ''}`;
   const paid = d.status === 'paid';
@@ -48,7 +50,7 @@ async function paymentPage() {
   root.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => copy(b.dataset.c)));
 }
 
-async function contractPage() {
+async function contractPage(root, token) {
   const d = await get(`/api/public/contracts/${token}`);
   document.title = `${d.title} – ${d.studio_name || ''}`;
   const signed = d.status === 'signed';
@@ -64,12 +66,12 @@ async function contractPage() {
       <div class="field"><label style="display:flex;justify-content:space-between">Chữ ký (vẽ bằng ngón tay) <a href="#" id="clear">Ký lại</a></label><canvas class="pad" id="pad"></canvas></div>
       <div class="field check"><label><input type="checkbox" id="agree"> Tôi đã đọc, hiểu và đồng ý với toàn bộ điều khoản hợp đồng.</label></div>
       <button class="btn block" id="sign">Ký hợp đồng</button></div>`}
-    ${pays.length ? `<div class="card"><b>Thanh toán</b>${pays.map((p) => `<div class="copy-line"><span>${KIND[p.kind]}</span><b>${money(p.amount)}</b><a class="btn sm" href="/p/${esc(p.token)}">Quét QR</a></div>`).join('')}</div>` : ''}
+    ${pays.length ? `<div class="card"><b>Thanh toán</b>${pays.map((p) => `<div class="copy-line"><span>${KIND[p.kind]}</span><b>${money(p.amount)}</b><a class="btn sm" href="${payHref(esc(p.token))}">Quét QR</a></div>`).join('')}</div>` : ''}
     ${d.studio_phone ? `<p class="small muted" style="text-align:center">Thắc mắc vui lòng liên hệ: <a href="tel:${esc(d.studio_phone.replace(/\s/g, ''))}">${esc(d.studio_phone)}</a></p>` : ''}`;
-  if (!signed) setupPad();
+  if (!signed) setupPad(root, token);
 }
 
-function setupPad() {
+function setupPad(root, token) {
   const c = $('#pad'), ctx = c.getContext('2d');
   let drawing = false, dirty = false, last = null;
   const resize = () => {
@@ -98,9 +100,14 @@ function setupPad() {
       const r = await fetch(`/api/public/contracts/${token}/sign`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ signer_name: $('#name').value, signature: c.toDataURL('image/png'), agree: true }) });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error);
-      toast('Ký hợp đồng thành công!'); contractPage(); window.scrollTo(0, 0);
+      toast('Ký hợp đồng thành công!'); contractPage(root, token); window.scrollTo(0, 0);
     } catch (e) { show(e.message); $('#sign').disabled = false; }
   };
 }
 
-(type === 'p' ? paymentPage() : contractPage()).catch((e) => { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+function renderPublic(root, type, token) {
+  return (type === 'p' ? paymentPage(root, token) : contractPage(root, token)).catch((e) => { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+}
+window.renderPublic = renderPublic;
+if (!window.DEMO && $('#root')) { const [, type, token] = location.pathname.split('/'); renderPublic($('#root'), type, token); }
+})();
