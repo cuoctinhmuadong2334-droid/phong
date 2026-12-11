@@ -98,7 +98,7 @@ async function api(path, opts = {}) {
     credentials: 'same-origin',
   });
   const data = await r.json().catch(() => ({}));
-  if (r.status === 401 && !['/login', '/setup'].includes(path)) { S.user = null; renderLogin(); throw new Error(data.error || 'Hết phiên đăng nhập'); }
+  if (r.status === 401 && !['/login', '/register'].includes(path)) { S.user = null; renderLogin(); throw new Error(data.error || 'Hết phiên đăng nhập'); }
   if (!r.ok) throw new Error(data.error || 'Có lỗi xảy ra');
   return data;
 }
@@ -305,49 +305,81 @@ async function router() {
 window.addEventListener('hashchange', router);
 const reload = () => router();
 
-// ================= đăng nhập / cài đặt lần đầu =================
+// ================= đăng nhập / đăng ký =================
+const joinCodeFromHash = () => (location.hash.match(/^#\/join\/([A-Za-z0-9]+)/) || [])[1];
 async function boot() {
   try {
-    const st = await api('/setup-status');
-    if (st.needsSetup) return renderSetup();
     const me = await api('/me');
     Object.assign(S, { user: me.user, settings: me.settings, banks: me.banks });
     renderShell(); router();
-  } catch (e) { if (!S.user && !$('.auth')) renderLogin(); }
+  } catch (e) {
+    if (S.user) return;
+    const code = joinCodeFromHash();
+    if (code) return renderRegister({ mode: 'join', code });
+    const st = await api('/setup-status').catch(() => ({}));
+    if (st.needsSetup) return renderRegister({ mode: 'studio' });
+    if (!$('.auth')) renderLogin();
+  }
 }
-async function renderLogin() {
-  let name = 'Studio Manager';
-  try { name = (await (await fetch('/api/setup-status')).json()).studio_name || name; } catch { }
+function authError(f, err) { const b = $('.form-error', f); b.textContent = err.message; b.classList.remove('hidden'); b.scrollIntoView({ block: 'center' }); }
+function renderLogin() {
   $('#modal-root').innerHTML = '';
-  $('#app').innerHTML = `<div class="auth"><div class="logo">${icon('camera')}</div><h1>${esc(name)}</h1><p>Đăng nhập để quản lý lịch chụp, ekip và hợp đồng.</p>
+  $('#app').innerHTML = `<div class="auth"><div class="logo">${icon('camera')}</div><h1>Studio Manager</h1><p>Đăng nhập để quản lý lịch chụp, ekip và hợp đồng.</p>
     <form id="loginForm"><div class="form-error hidden"></div>
     <div class="field"><label>Tên đăng nhập</label><input name="username" autocomplete="username" autocapitalize="none" required></div>
     <div class="field"><label>Mật khẩu</label><input name="password" type="password" autocomplete="current-password" required></div>
     <button class="btn block">Đăng nhập</button></form>
+    <p class="auth-switch">Chưa có tài khoản? <button class="link" id="toRegister">Đăng ký</button></p>
     ${DEMO ? '<p class="small muted" style="margin-top:16px">Bản dùng thử: quản lý <b>phong</b> / <b>123456</b> · ekip <b>khoa</b> / <b>123456</b></p>' : ''}</div>`;
+  $('#toRegister').onclick = () => renderRegister({ mode: 'studio' });
   $('#loginForm').onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
-    try { await api('/login', { body: { username: f.username.value, password: f.password.value } }); boot(); }
-    catch (err) { const b = $('.form-error', f); b.textContent = err.message; b.classList.remove('hidden'); }
+    try { await api('/login', { body: { username: f.username.value, password: f.password.value } }); if (joinCodeFromHash()) location.hash = '#/'; boot(); }
+    catch (err) { authError(f, err); }
   };
 }
-function renderSetup() {
-  $('#app').innerHTML = `<div class="auth"><div class="logo">${icon('camera')}</div><h1>Tạo studio của bạn</h1><p>Thiết lập lần đầu – tài khoản này là quản lý (admin).</p>
-    <form id="setupForm"><div class="form-error hidden"></div>
-    <div class="field"><label>Tên studio</label><input name="studio_name" required placeholder="VD: Phong Studio"></div>
-    <div class="field"><label>Tên của bạn</label><input name="name" required></div>
-    <div class="field"><label>Tên đăng nhập</label><input name="username" autocapitalize="none" required></div>
-    <div class="field"><label>Mật khẩu (≥ 6 ký tự)</label><input name="password" type="password" required></div>
-    <div class="field check"><label><input type="checkbox" name="demo"> Tạo dữ liệu mẫu để dùng thử</label></div>
-    <button class="btn block">Bắt đầu</button></form></div>`;
-  $('#setupForm').onsubmit = async (e) => {
+const REG_MODES = {
+  studio: ['Mở studio', 'camera', 'Bạn là chủ studio: quản lý show, ekip, hợp đồng, cọc, kho đồ.'],
+  personal: ['Cá nhân', 'user', 'Bạn tự quản lý công việc của mình (thợ chụp / quay tự do). Đủ chức năng như studio.'],
+  join: ['Vào studio', 'users', 'Bạn là nhân sự: nhập mã mời chủ studio gửi để vào ekip.'],
+};
+function renderRegister({ mode = 'studio', code = '' } = {}) {
+  $('#modal-root').innerHTML = '';
+  const v = renderRegister.values || {};
+  const isJoin = mode === 'join';
+  $('#app').innerHTML = `<div class="auth"><div class="logo">${icon(REG_MODES[mode][1])}</div><h1>Tạo tài khoản</h1>
+    <div class="seg reg-modes">${Object.entries(REG_MODES).map(([k, [l]]) => `<button type="button" data-mode="${k}" class="${k === mode ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <p>${REG_MODES[mode][2]}${isJoin ? '' : ' Dữ liệu của bạn tách riêng hoàn toàn với tài khoản khác.'}</p>
+    <form id="regForm"><div class="form-error hidden"></div>
+    ${isJoin ? `<div class="field"><label>Mã mời</label><input name="invite_code" required autocapitalize="characters" autocomplete="off" placeholder="VD: K7M2QX9P" value="${esc(code || v.invite_code || '')}" style="text-transform:uppercase;letter-spacing:.12em"><div class="hint" id="inviteInfo">Hỏi chủ studio: tab Ekip → Mã mời</div></div>`
+      : `<div class="field"><label>${mode === 'personal' ? 'Tên thương hiệu (không bắt buộc)' : 'Tên studio'}</label><input name="studio_name" ${mode === 'studio' ? 'required' : ''} placeholder="${mode === 'personal' ? 'Để trống sẽ dùng tên của bạn' : 'VD: Khánh Studio'}" value="${esc(v.studio_name || '')}"></div>`}
+    <div class="field"><label>Tên của bạn</label><input name="name" required autocomplete="name" value="${esc(v.name || '')}"></div>
+    ${isJoin ? `<div class="field"><label>Số điện thoại</label><input name="phone" type="tel" autocomplete="tel" value="${esc(v.phone || '')}"></div>` : ''}
+    <div class="field"><label>Tên đăng nhập</label><input name="username" autocapitalize="none" autocomplete="username" required placeholder="VD: khanh" value="${esc(v.username || '')}"><div class="hint">Chữ không dấu, số, dấu . _ - (không có khoảng trắng)</div></div>
+    <div class="field"><label>Mật khẩu (≥ 6 ký tự)</label><input name="password" type="password" autocomplete="new-password" required></div>
+    ${isJoin ? '' : '<div class="field check"><label><input type="checkbox" name="demo"> Tạo sẵn dữ liệu mẫu để dùng thử</label></div>'}
+    <button class="btn block">${isJoin ? 'Vào studio' : mode === 'personal' ? 'Bắt đầu' : 'Mở studio'}</button></form>
+    <p class="auth-switch">Đã có tài khoản? <button class="link" id="toLogin">Đăng nhập</button></p></div>`;
+  const f = $('#regForm');
+  const keep = () => { renderRegister.values = Object.fromEntries([...new FormData(f)].filter(([k]) => k !== 'password' && k !== 'demo')); };
+  $$('[data-mode]').forEach((b) => (b.onclick = () => { keep(); renderRegister({ mode: b.dataset.mode }); }));
+  $('#toLogin').onclick = () => { renderRegister.values = null; if (joinCodeFromHash()) location.hash = ''; renderLogin(); };
+  if (isJoin) {
+    const inp = f.invite_code, info = $('#inviteInfo');
+    const check = async () => {
+      const c = inp.value.trim().toUpperCase();
+      if (c.length < 8) { info.textContent = 'Hỏi chủ studio: tab Ekip → Mã mời'; info.className = 'hint'; return; }
+      try { const r = await api('/invite/' + encodeURIComponent(c)); if (inp.value.trim().toUpperCase() === c) { info.textContent = `✓ Studio: ${r.studio_name}`; info.className = 'hint green'; } }
+      catch (err) { info.textContent = err.message; info.className = 'hint red'; }
+    };
+    inp.oninput = check; check();
+  }
+  f.onsubmit = async (e) => {
     e.preventDefault();
-    const f = e.target;
-    try {
-      await api('/setup', { body: { studio_name: f.studio_name.value, name: f.name.value, username: f.username.value, password: f.password.value, demo: f.demo.checked } });
-      boot();
-    } catch (err) { const b = $('.form-error', f); b.textContent = err.message; b.classList.remove('hidden'); }
+    const body = { mode, ...Object.fromEntries(new FormData(f)), demo: !!f.demo?.checked };
+    try { await api('/register', { body }); renderRegister.values = null; location.hash = '#/'; boot(); }
+    catch (err) { authError(f, err); }
   };
 }
 
@@ -838,8 +870,23 @@ ROUTES.team = async () => {
   view().innerHTML = `<div class="seg"><button class="on">Thành viên</button><button data-href="#/payroll">Lương tháng</button></div>
     <div class="list">${active.map(row).join('') || '<div class="empty">Chưa có thành viên</div>'}</div>
     ${inactive.length ? `<div class="section-title"><h2>Đã nghỉ / khóa</h2></div><div class="list">${inactive.map(row).join('')}</div>` : ''}
+    <div class="card"><h3 style="margin:0 0 4px;font-size:15px">Mời nhân sự vào ${S.settings.studio_kind === 'personal' ? 'nhóm của bạn' : 'studio'}</h3>
+      <p class="small muted" style="margin:0 0 10px">Gửi link mời cho nhân sự: họ mở link, điền tên + tên đăng nhập + mật khẩu là vào thẳng ekip. Hoặc bấm <b>+</b> ở trên để tự tạo tài khoản cho họ.</p>
+      <div class="invite-code">${esc(S.settings.invite_code || '—')}</div>
+      <div class="invite-actions"><button class="btn" data-inv="share">${icon('send')} Gửi link mời</button><button class="btn secondary" data-inv="copy">${icon('copy')} Copy mã</button></div>
+      <button class="link small" data-inv="reset" style="margin-top:10px">Đổi mã mời (mã cũ hết hiệu lực)</button></div>
     <p class="small muted">Mỗi thành viên có tài khoản riêng để xem lịch, nhận/từ chối show và xem thu nhập của mình.</p>`;
   $$('[data-u]', view()).forEach((b) => (b.onclick = () => memberForm(us.find((u) => u.id === Number(b.dataset.u)))));
+  const inviteLink = () => `${location.href.split('#')[0]}#/join/${S.settings.invite_code}`;
+  const inv = {
+    share: () => share(`Mời bạn vào ekip ${S.settings.studio_name || ''} trên Studio Manager.\nMở link để tạo tài khoản (đã điền sẵn mã mời):\n${inviteLink()}\nMã mời: ${S.settings.invite_code}`, 'Mời vào ekip'),
+    copy: () => copy(S.settings.invite_code, 'Đã copy mã mời'),
+    reset: async () => {
+      if (!await confirmBox('Đổi mã mời? Link/mã cũ sẽ không dùng được nữa (người đã vào ekip không bị ảnh hưởng).', { ok: 'Đổi mã' })) return;
+      S.settings.invite_code = (await api('/studio/invite', { body: {} })).invite_code; toast('Đã đổi mã mời'); reload();
+    },
+  };
+  $$('[data-inv]', view()).forEach((b) => (b.onclick = inv[b.dataset.inv]));
 };
 function memberForm(u) {
   formModal({
@@ -1108,7 +1155,9 @@ ROUTES.settings = async () => {
   const me = await api('/me'); S.settings = me.settings;
   const s = S.settings;
   const fields = [
-    { name: 'studio_name', label: 'Tên studio', required: true }, { name: 'studio_phone', label: 'Số điện thoại', type: 'tel' }, { name: 'studio_address', label: 'Địa chỉ' },
+    { name: 'studio_name', label: 'Tên studio / thương hiệu', required: true },
+    { name: 'studio_kind', label: 'Loại tài khoản', type: 'select', options: [['studio', 'Studio'], ['personal', 'Cá nhân quản lý']] },
+    { name: 'studio_phone', label: 'Số điện thoại', type: 'tel' }, { name: 'studio_address', label: 'Địa chỉ' },
     { name: 'deposit_percent', label: 'Tỉ lệ cọc mặc định (%)', type: 'number' },
   ];
   const bankFields = [
@@ -1150,6 +1199,16 @@ ${DEMO ? '' : `<button class="row" data-install>${icon('download')}<div class="g
   };
   $$('[data-a]', view()).forEach((b) => (b.onclick = acts[b.dataset.a]));
   bindInstall(view());
+};
+
+// Đang đăng nhập mà mở link mời
+ROUTES.join = async () => {
+  setHeader('Link mời vào studio', { back: true });
+  view().innerHTML = `<div class="card"><p>Bạn đang đăng nhập tài khoản <b>@${esc(S.user.username)}</b> (${esc(S.settings.studio_name || '')}).</p>
+    <p class="small muted">Mỗi tài khoản thuộc 1 studio. Để vào studio khác bằng link mời, hãy đăng xuất rồi tạo tài khoản mới.</p>
+    <button class="btn block" id="joinLogout">${icon('logout')} Đăng xuất & tạo tài khoản mới</button></div>`;
+  const code = joinCodeFromHash();
+  $('#joinLogout').onclick = async () => { await api('/logout', { body: {} }).catch(() => { }); S.user = null; renderRegister({ mode: 'join', code }); };
 };
 
 // Trang khách hàng xem (bản demo mở trong app để thử ký hợp đồng / quét QR)
