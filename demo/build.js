@@ -8,7 +8,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 
 const shim = (name) => path.join(__dirname, 'shims', name);
-const map = { express: shim('express.js'), 'node:sqlite': shim('sqlite.js'), crypto: shim('crypto.js'), path: shim('path.js'), fs: shim('fs.js') };
+const map = { express: shim('express.js'), '@libsql/client': shim('libsql.js'), 'node:async_hooks': shim('async_hooks.js'), crypto: shim('crypto.js'), path: shim('path.js'), fs: shim('fs.js') };
 for (const k of ['crypto', 'path', 'fs']) map['node:' + k] = map[k];
 
 esbuild.build({
@@ -22,7 +22,7 @@ esbuild.build({
   plugins: [{
     name: 'shims',
     setup(b) {
-      b.onResolve({ filter: /^(express|node:sqlite|(node:)?(crypto|path|fs))$/ }, (a) => ({ path: map[a.path] }));
+      b.onResolve({ filter: /^(express|@libsql\/client|node:async_hooks|(node:)?(crypto|path|fs))$/ }, (a) => ({ path: map[a.path] }));
     },
   }],
 }).then(() => {

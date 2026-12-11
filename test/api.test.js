@@ -10,7 +10,7 @@ process.env.DB_PATH = path.join(dir, 'test.db');
 const app = require('../server');
 
 let server, base;
-before(async () => { server = app.listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}`; });
+before(async () => { await app.ready; server = app.listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}`; });
 after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 function client() {
@@ -144,4 +144,16 @@ test('hồi quy: POST không có body trả 400 thay vì 500; không giả mạo
     last = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `10.0.0.${i}, 203.0.113.9` }, body: JSON.stringify({ username: 'phong', password: 'sai' }) });
   }
   assert.equal(last.status, 429);
+});
+
+test('xóa show: gỡ giao việc, giữ lại thanh toán/hợp đồng (không còn trỏ tới show)', async () => {
+  const r = await admin('POST', '/api/shows', { title: 'Show tạm', date });
+  const a = await admin('POST', `/api/shows/${r.data.id}/assignments`, { user_id: ids.khoa, fee: 100000 });
+  const p = await admin('POST', '/api/payments', { show_id: r.data.id, amount: 100000 });
+  assert.equal((await admin('DELETE', `/api/shows/${r.data.id}`)).status, 200);
+  const pay = (await admin('GET', '/api/payments')).data.find((x) => x.id === p.data.id);
+  assert.equal(pay.show_id, null);
+  assert.equal((await admin('PUT', `/api/assignments/${a.data.id}`, { fee: 1 })).status, 200);
+  const rows = (await admin('GET', `/api/payroll?month=${month}`)).data.rows.find((x) => x.user.id === ids.khoa);
+  assert.ok(!rows.items.some((i) => i.title === 'Show tạm'));
 });

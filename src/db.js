@@ -1,16 +1,20 @@
-// Kết nối SQLite (built-in node:sqlite, cần Node >= 22.5) + schema + helper
-const { DatabaseSync } = require('node:sqlite');
+// Kết nối database qua @libsql/client:
+// - Mặc định: file SQLite trên máy (DB_PATH, mặc định data/studio.db)
+// - Đặt DB_URL=libsql://...turso.io + DB_AUTH_TOKEN để dùng Turso (database SQLite miễn phí trên mạng)
+const { createClient } = require('@libsql/client');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const path = require('path');
 const fs = require('fs');
 
 const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'studio.db');
-fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+const DB_URL = process.env.DB_URL || 'file:' + DB_PATH;
+const isLocal = DB_URL.startsWith('file:');
+if (isLocal) fs.mkdirSync(path.dirname(DB_URL.slice(5)), { recursive: true });
 
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+const client = createClient({ url: DB_URL, authToken: process.env.DB_AUTH_TOKEN || undefined });
+const txStore = new AsyncLocalStorage(); // giao dịch đang chạy (nếu có)
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS users (
+const SCHEMA = `CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   phone TEXT,
@@ -128,39 +132,47 @@ CREATE INDEX IF NOT EXISTS idx_shows_date ON shows(date);
 CREATE INDEX IF NOT EXISTS idx_assign_show ON assignments(show_id);
 CREATE INDEX IF NOT EXISTS idx_assign_user ON assignments(user_id);
 CREATE INDEX IF NOT EXISTS idx_pay_show ON payments(show_id);
-`);
+`;
 
-// ---------- helpers ----------
+// ---------- helpers (đều trả Promise) ----------
 const clean = (v) => (v === undefined ? null : typeof v === 'boolean' ? (v ? 1 : 0) : v);
-const all = (sql, ...p) => db.prepare(sql).all(...p.map(clean));
-const get = (sql, ...p) => db.prepare(sql).get(...p.map(clean));
-const run = (sql, ...p) => db.prepare(sql).run(...p.map(clean));
+const exec = (sql, p = []) => (txStore.getStore() || client).execute({ sql, args: p.map(clean) });
+const toObjects = (rs) => rs.rows.map((r) => Object.fromEntries(rs.columns.map((c, i) => [c, r[i]])));
+const all = async (sql, ...p) => toObjects(await exec(sql, p));
+const get = async (sql, ...p) => toObjects(await exec(sql, p))[0];
+const run = async (sql, ...p) => { const r = await exec(sql, p); return { changes: r.rowsAffected, lastInsertRowid: Number(r.lastInsertRowid ?? 0) }; };
 
-function insert(table, obj) {
+async function insert(table, obj) {
   const keys = Object.keys(obj);
-  const r = run(
-    `INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
-    ...keys.map((k) => obj[k])
-  );
-  return Number(r.lastInsertRowid);
+  const r = await run(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`, ...keys.map((k) => obj[k]));
+  return r.lastInsertRowid;
 }
-function update(table, id, obj) {
+async function update(table, id, obj) {
   const keys = Object.keys(obj);
   if (!keys.length) return 0;
-  return run(`UPDATE ${table} SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`, ...keys.map((k) => obj[k]), id).changes;
+  return (await run(`UPDATE ${table} SET ${keys.map((k) => `${k}=?`).join(',')} WHERE id=?`, ...keys.map((k) => obj[k]), id)).changes;
 }
-function tx(fn) {
-  db.exec('BEGIN');
-  try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
+// Giao dịch: mọi lệnh all/get/run bên trong fn tự chạy trong cùng transaction
+async function tx(fn) {
+  if (txStore.getStore()) return fn();
+  const t = await client.transaction('write');
+  try { const r = await txStore.run(t, fn); await t.commit(); return r; }
+  catch (e) { await t.rollback().catch(() => {}); throw e; }
+  finally { t.close(); }
 }
 
-function getSettings() {
+async function getSettings() {
   const o = {};
-  for (const r of all('SELECT key, value FROM settings')) o[r.key] = r.value;
+  for (const r of await all('SELECT key, value FROM settings')) o[r.key] = r.value;
   return o;
 }
-function setSetting(key, value) {
-  run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value == null ? '' : String(value));
+async function setSetting(key, value) {
+  await run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', key, value == null ? '' : String(value));
 }
 
-module.exports = { db, all, get, run, insert, update, tx, getSettings, setSetting, DB_PATH };
+const ready = (async () => {
+  if (isLocal) { try { await client.execute('PRAGMA journal_mode = WAL'); } catch {} }
+  await client.executeMultiple(SCHEMA);
+})();
+
+module.exports = { client, all, get, run, insert, update, tx, getSettings, setSetting, ready, DB_PATH, DB_URL };

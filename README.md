@@ -20,7 +20,7 @@ App web (dùng như app điện thoại – PWA) gom mọi việc của một sh
 
 ## Chạy app
 
-Cần **Node.js ≥ 22.5** (dùng SQLite có sẵn trong Node, không phải cài database).
+Cần **Node.js ≥ 20**. Mặc định dữ liệu lưu vào file SQLite trên máy, không phải cài database.
 
 ```bash
 npm install
@@ -37,7 +37,9 @@ Biến môi trường:
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `PORT` | `3000` | Cổng web |
-| `DB_PATH` | `data/studio.db` | File dữ liệu SQLite (nhớ sao lưu file này) |
+| `DB_PATH` | `data/studio.db` | File dữ liệu SQLite khi chạy trên máy (nhớ sao lưu file này) |
+| `DB_URL` | – | Dùng database Turso: `libsql://<tên>.turso.io` (bỏ trống = dùng file `DB_PATH`) |
+| `DB_AUTH_TOKEN` | – | Token của database Turso |
 | `TZ` | `Asia/Ho_Chi_Minh` | Múi giờ |
 
 Chạy test:
@@ -46,22 +48,23 @@ Chạy test:
 npm test
 ```
 
-## Đưa lên mạng (Render)
+## Đưa lên mạng miễn phí (Render free + Turso)
 
-Repo đã có sẵn `render.yaml`. Trên Render: **New → Blueprint** → chọn repo này → Render tự tạo web service (Node 22, khu vực Singapore) + ổ đĩa 1 GB gắn ở `/var/data` để lưu `studio.db`.
+Gói miễn phí của Render xóa ổ đĩa mỗi lần khởi động lại, nên dữ liệu được lưu ở **Turso** (database SQLite trên mạng, có gói miễn phí).
 
-- Cần gói trả phí có ổ đĩa (Starter). Gói Free xóa dữ liệu mỗi lần khởi động lại / deploy.
-- Có ổ đĩa thì Render không deploy không-gián-đoạn (mất vài chục giây khi cập nhật) và chỉ chạy 1 instance – đủ cho một studio.
-- Sau khi chạy: mở link `https://<tên>.onrender.com` → tạo studio. Có thể gắn tên miền riêng trong Settings → Custom Domains.
-- Sao lưu: Thêm → Sao lưu dữ liệu (JSON), và bật snapshot ổ đĩa của Render.
+1. **Turso**: đăng ký tại turso.tech (đăng nhập bằng GitHub) → tạo database (chọn vùng gần Việt Nam, ví dụ Singapore/Tokyo) → lấy **Database URL** (`libsql://...turso.io`) và tạo **Token**.
+2. **Render**: New → **Blueprint** → chọn repo này (nhánh `main`) → Render đọc `render.yaml` (gói Free, Singapore) và hỏi `DB_URL`, `DB_AUTH_TOKEN` → dán giá trị từ bước 1 → Apply.
+3. Mở `https://<tên>.onrender.com` → tạo studio → bấm **Cài app** để đưa lên màn hình chính điện thoại.
 
-Trên điện thoại: mở web → **Chia sẻ → Thêm vào màn hình chính** để dùng như app.
+Lưu ý gói Free: không ai dùng khoảng 15 phút thì app "ngủ", lần mở sau phải chờ khoảng 1 phút để thức dậy. Dữ liệu vẫn an toàn trên Turso. Muốn hết ngủ thì nâng Render lên gói trả phí, không cần sửa code.
+
+Trên điện thoại: mở web → bấm **Cài app** trong app (hoặc Chia sẻ → Thêm vào màn hình chính).
 
 ## Cấu trúc
 
 ```
 server.js          API (Express) + phục vụ giao diện
-src/db.js          SQLite schema + helper
+src/db.js          Kết nối database (file SQLite hoặc Turso) + schema + helper
 src/vietqr.js      Tạo chuỗi VietQR (EMVCo/NAPAS) + danh sách ngân hàng
 src/seed.js        Mẫu hợp đồng mặc định + dữ liệu mẫu
 public/            Giao diện (index.html, app.js, app.css), trang khách (public.html/js), PWA

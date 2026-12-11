@@ -1,7 +1,7 @@
 // Bản dùng thử: chạy chính server.js trong trình duyệt, chặn fetch('/api/...') để trả lời tại chỗ.
 window.DEMO = true;
 const initSqlJs = require('sql.js/dist/sql-asm-memory-growth.js');
-const { KEY } = require('./shims/sqlite');
+const { KEY } = require('./shims/libsql');
 const COOKIE_KEY = 'studio-demo-cookie';
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
@@ -37,6 +37,7 @@ function dispatch(method, url, body) {
 const ready = (async () => {
   globalThis.__SQL = await initSqlJs();
   app = require('../server.js');
+  await app.ready;
   const st = await dispatch('GET', '/api/setup-status');
   if (st.body.needsSetup) {
     await dispatch('POST', '/api/setup', { studio_name: 'Phong Studio (demo)', name: 'Phong', username: 'phong', password: '123456', demo: true });
