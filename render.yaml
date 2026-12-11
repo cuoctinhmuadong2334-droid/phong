@@ -1,0 +1,21 @@
+# Render Blueprint – tạo web service + ổ đĩa lưu dữ liệu SQLite
+services:
+  - type: web
+    name: studio-manager
+    runtime: node
+    plan: starter            # gói trả phí thấp nhất có hỗ trợ ổ đĩa (gói free không lưu được dữ liệu)
+    region: singapore        # gần Việt Nam nhất
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/setup-status
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DB_PATH
+        value: /var/data/studio.db
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
+    disk:
+      name: studio-data
+      mountPath: /var/data
+      sizeGB: 1

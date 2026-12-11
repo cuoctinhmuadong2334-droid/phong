@@ -46,9 +46,14 @@ Chạy test:
 npm test
 ```
 
-## Đưa lên mạng để khách & ekip dùng
+## Đưa lên mạng (Render)
 
-Để khách mở được link ký hợp đồng / quét QR, app phải chạy trên một máy chủ có địa chỉ công khai (HTTPS), ví dụ VPS, Railway, Render, Fly.io… Lưu ý chọn nơi có **ổ đĩa lưu trữ lâu dài** cho file `DB_PATH`. Đặt sau reverse proxy có HTTPS (Nginx/Caddy) – cookie sẽ tự bật `Secure`.
+Repo đã có sẵn `render.yaml`. Trên Render: **New → Blueprint** → chọn repo này → Render tự tạo web service (Node 22, khu vực Singapore) + ổ đĩa 1 GB gắn ở `/var/data` để lưu `studio.db`.
+
+- Cần gói trả phí có ổ đĩa (Starter). Gói Free xóa dữ liệu mỗi lần khởi động lại / deploy.
+- Có ổ đĩa thì Render không deploy không-gián-đoạn (mất vài chục giây khi cập nhật) và chỉ chạy 1 instance – đủ cho một studio.
+- Sau khi chạy: mở link `https://<tên>.onrender.com` → tạo studio. Có thể gắn tên miền riêng trong Settings → Custom Domains.
+- Sao lưu: Thêm → Sao lưu dữ liệu (JSON), và bật snapshot ổ đĩa của Render.
 
 Trên điện thoại: mở web → **Chia sẻ → Thêm vào màn hình chính** để dùng như app.
 
