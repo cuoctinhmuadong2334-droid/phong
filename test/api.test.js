@@ -125,3 +125,23 @@ test('dashboard & báo cáo', async () => {
   const md = (await member('GET', '/api/dashboard')).data;
   assert.ok(md.payroll);
 });
+
+test('hồi quy: giá trị trống không ghi đè mặc định, trang khách có số liệu show, ekip không thấy show đã từ chối', async () => {
+  const e = await admin('POST', '/api/expenses', { show_id: ids.show, amount: 100000, category: 'Xăng xe', date: '' });
+  assert.equal(e.status, 200);
+  const c = (await admin('GET', `/api/customers/${ids.customer}`)).data;
+  assert.equal(c.shows[0].crew_count, 1);
+  assert.equal(c.shows[0].paid, 3000000);
+  await member('POST', `/api/assignments/${ids.asg}/respond`, { status: 'declined' });
+  assert.equal((await member('GET', '/api/shows')).data.length, 0);
+});
+
+test('hồi quy: POST không có body trả 400 thay vì 500; không giả mạo IP để vượt giới hạn đăng nhập', async () => {
+  const r = await fetch(base + '/api/login', { method: 'POST' });
+  assert.equal(r.status, 400);
+  let last;
+  for (let i = 0; i < 12; i++) {
+    last = await fetch(base + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `10.0.0.${i}, 203.0.113.9` }, body: JSON.stringify({ username: 'phong', password: 'sai' }) });
+  }
+  assert.equal(last.status, 429);
+});

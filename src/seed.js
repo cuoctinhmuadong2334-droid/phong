@@ -51,7 +51,7 @@ function seedTemplate(now) {
 function seedDemo({ now, hashPassword, ymd }) {
   setSetting('bank_bin', '970436');
   setSetting('bank_account', '0123456789');
-  setSetting('bank_account_name', 'NGUYEN VAN PHONG');
+  setSetting('bank_account_name', 'TAI KHOAN MAU');
   setSetting('studio_phone', '0901 234 567');
   setSetting('studio_address', '123 Lê Lợi, Quận 1, TP.HCM');
 

@@ -37,7 +37,7 @@ async function paymentPage(root, token) {
       ${paid ? `<span class="badge green">✓ Đã thanh toán ${fmtDT(d.paid_at)}</span>` : d.due_date ? `<span class="badge amber">Hạn thanh toán ${fmtDate(d.due_date)}</span>` : ''}
     </div>
     ${paid ? '<div class="card" style="text-align:center">Studio đã nhận được thanh toán. Cảm ơn anh/chị! 💜</div>' : `
-    ${d.qr_svg ? `<div class="qr-box">${d.qr_svg}<div class="small muted">Mở app ngân hàng → Quét QR. Số tiền và nội dung đã điền sẵn.</div></div>` : `<div class="form-error">${esc(d.error || 'Studio chưa cấu hình tài khoản')}</div>`}
+    ${window.DEMO ? '<div class="warn-box" style="margin:0 0 10px">Mã QR mẫu của bản dùng thử – KHÔNG chuyển tiền thật.</div>' : ''}${d.qr_svg ? `<div class="qr-box">${d.qr_svg}<div class="small muted">Mở app ngân hàng → Quét QR. Số tiền và nội dung đã điền sẵn.</div></div>` : `<div class="form-error">${esc(d.error || 'Studio chưa cấu hình tài khoản')}</div>`}
     <div class="card" style="margin-top:12px">
       <div class="copy-line"><span>Ngân hàng</span><b>${esc(d.bank_name)}</b></div>
       <div class="copy-line"><span>Số tài khoản</span><b>${esc(d.bank_account)}</b><button data-c="${esc(d.bank_account)}">Copy</button></div>
@@ -82,7 +82,8 @@ function setupPad(root, token) {
     dirty = false;
   };
   resize();
-  window.addEventListener('resize', () => { if (!dirty) resize(); });
+  const onResize = () => { if (!c.isConnected) return window.removeEventListener('resize', onResize); if (!dirty) resize(); };
+  window.addEventListener('resize', onResize);
   const pos = (e) => { const r = c.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   c.addEventListener('pointerdown', (e) => { drawing = true; last = pos(e); c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.arc(last.x, last.y, 1, 0, Math.PI * 2); ctx.fill(); dirty = true; });
   c.addEventListener('pointermove', (e) => { if (!drawing) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; dirty = true; });

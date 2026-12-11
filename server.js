@@ -9,8 +9,9 @@ const { BANKS, buildVietQR, toTransferText, bankName } = require('./src/vietqr')
 const { seedTemplate, seedDemo } = require('./src/seed');
 
 const app = express();
-app.set('trust proxy', true);
+app.set('trust proxy', 1); // chỉ tin 1 lớp proxy (Render/Nginx), tránh giả mạo IP qua X-Forwarded-For
 app.use(express.json({ limit: '2mb' }));
+app.use((req, res, next) => { if (!req.body || typeof req.body !== 'object') req.body = {}; next(); });
 
 // ---------- tiện ích ----------
 const pad = (n) => String(n).padStart(2, '0');
@@ -36,6 +37,13 @@ function checkPassword(pw, stored) {
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const bad = (msg) => { throw new HttpError(400, msg); };
 const notFound = (what = 'Không tìm thấy') => { throw new HttpError(404, what); };
+
+// Giá trị mặc định chỉ áp dụng khi field trống (null/undefined), không bị null ghi đè
+const withDefaults = (def, d) => {
+  const o = { ...def };
+  for (const [k, v] of Object.entries(d)) if (v !== null && v !== undefined) o[k] = v; else if (!(k in def)) o[k] = v;
+  return o;
+};
 
 // Lấy & ép kiểu field theo whitelist
 function pick(body, spec) {
@@ -78,6 +86,7 @@ const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, username: u
 
 const loginAttempts = new Map();
 function rateLimit(key) {
+  if (loginAttempts.size > 1000) for (const [k, v] of loginAttempts) if (Date.now() - v.t > 15 * 60e3) loginAttempts.delete(k);
   const e = loginAttempts.get(key) || { n: 0, t: Date.now() };
   if (Date.now() - e.t > 15 * 60e3) { e.n = 0; e.t = Date.now(); }
   e.n++; loginAttempts.set(key, e);
@@ -226,7 +235,7 @@ api.post('/users', admin, (req, res) => {
   if (!req.body.password || String(req.body.password).length < 6) bad('Mật khẩu tối thiểu 6 ký tự');
   d.username = d.username.trim().toLowerCase();
   if (get('SELECT id FROM users WHERE username=?', d.username)) bad('Tên đăng nhập đã tồn tại');
-  const id = insert('users', { role: 'member', active: 1, ...d, password_hash: hashPassword(req.body.password), created_at: now() });
+  const id = insert('users', { ...withDefaults({ role: 'member', active: 1 }, d), password_hash: hashPassword(req.body.password), created_at: now() });
   res.json({ id });
 });
 api.put('/users/:id', admin, (req, res) => {
@@ -257,7 +266,7 @@ api.get('/customers', admin, (req, res) => {
 api.get('/customers/:id', admin, (req, res) => {
   const c = get('SELECT * FROM customers WHERE id=?', req.params.id);
   if (!c) notFound();
-  c.shows = all('SELECT * FROM shows WHERE customer_id=? ORDER BY date DESC', c.id);
+  c.shows = all(`${SHOW_SELECT} WHERE s.customer_id=? ORDER BY s.date DESC`, c.id);
   c.payments = all('SELECT * FROM payments WHERE customer_id=? ORDER BY id DESC', c.id);
   c.rentals = all('SELECT * FROM rentals WHERE customer_id=? ORDER BY id DESC', c.id);
   res.json(c);
@@ -295,7 +304,7 @@ api.get('/shows', (req, res) => {
   if (req.query.customer_id) { where.push('s.customer_id=?'); p.push(req.query.customer_id); }
   if (req.query.q) { where.push('(s.title LIKE ? OR c.name LIKE ? OR s.location LIKE ? OR c.phone LIKE ?)'); const q = `%${req.query.q}%`; p.push(q, q, q, q); }
   if (req.user.role !== 'admin') {
-    where.push(`EXISTS (SELECT 1 FROM assignments a WHERE a.show_id=s.id AND a.user_id=?)`); p.push(req.user.id);
+    where.push(`EXISTS (SELECT 1 FROM assignments a WHERE a.show_id=s.id AND a.user_id=? AND a.status!='declined')`); p.push(req.user.id);
   }
   const order = req.query.order === 'desc' ? 'DESC' : 'ASC';
   let rows = all(`${SHOW_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.date ${order}, s.start_time ${order}`, ...p);
@@ -333,7 +342,7 @@ api.post('/shows', admin, (req, res) => {
   if (!d.customer_id && req.body.new_customer_name) {
     d.customer_id = insert('customers', { name: String(req.body.new_customer_name), phone: req.body.new_customer_phone || null, created_at: now() });
   }
-  res.json({ id: insert('shows', { status: 'pending', ...d, created_at: now() }) });
+  res.json({ id: insert('shows', { ...withDefaults({ status: 'pending' }, d), created_at: now() }) });
 });
 api.put('/shows/:id', admin, (req, res) => {
   const d = pick(req.body, SHOW_SPEC);
@@ -356,7 +365,7 @@ api.post('/shows/:id/assignments', admin, (req, res) => {
   if (!d.user_id) bad('Chọn thành viên ekip');
   if (!get('SELECT id FROM shows WHERE id=?', req.params.id)) notFound();
   if (get('SELECT id FROM assignments WHERE show_id=? AND user_id=?', req.params.id, d.user_id)) bad('Thành viên này đã được giao show');
-  res.json({ id: insert('assignments', { status: 'pending', ...d, show_id: Number(req.params.id), created_at: now() }) });
+  res.json({ id: insert('assignments', { ...withDefaults({ status: 'pending' }, d), show_id: Number(req.params.id), created_at: now() }) });
 });
 api.put('/assignments/:id', admin, (req, res) => { update('assignments', req.params.id, pick(req.body, ASG_SPEC)); res.json({ ok: true }); });
 api.delete('/assignments/:id', admin, (req, res) => { run('DELETE FROM assignments WHERE id=?', req.params.id); res.json({ ok: true }); });
@@ -373,7 +382,7 @@ api.post('/assignments/:id/respond', (req, res) => {
 api.post('/expenses', admin, (req, res) => {
   const d = pick(req.body, { show_id: 'id', date: 'date', category: 'text', amount: 'int', note: 'text' });
   if (!d.amount) bad('Nhập số tiền');
-  res.json({ id: insert('expenses', { date: ymd(), ...d, created_at: now() }) });
+  res.json({ id: insert('expenses', { ...withDefaults({ date: ymd() }, d), created_at: now() }) });
 });
 api.delete('/expenses/:id', admin, (req, res) => { run('DELETE FROM expenses WHERE id=?', req.params.id); res.json({ ok: true }); });
 
@@ -491,7 +500,7 @@ api.post('/payments', admin, (req, res) => {
     d.content = toTransferText(`${prefix} ${ref} ${cust}`, 25);
   }
   const status = req.body.status === 'paid' ? 'paid' : 'pending';
-  const id = insert('payments', { kind: 'deposit', ...d, status, paid_at: status === 'paid' ? now() : null, token: token(12), created_at: now() });
+  const id = insert('payments', { ...withDefaults({ kind: 'deposit' }, d), status, paid_at: status === 'paid' ? now() : null, token: token(12), created_at: now() });
   res.json({ id });
 });
 api.put('/payments/:id', admin, (req, res) => {
@@ -510,7 +519,7 @@ api.get('/inventory', admin, (req, res) => res.json(all(`${ITEM_SELECT} ORDER BY
 api.post('/inventory', admin, (req, res) => {
   const d = pick(req.body, ITEM_SPEC);
   if (!d.name) bad('Nhập tên đồ');
-  res.json({ id: insert('inventory_items', { quantity: 1, ...d, created_at: now() }) });
+  res.json({ id: insert('inventory_items', { ...withDefaults({ quantity: 1 }, d), created_at: now() }) });
 });
 api.put('/inventory/:id', admin, (req, res) => { update('inventory_items', req.params.id, pick(req.body, ITEM_SPEC)); res.json({ ok: true }); });
 api.delete('/inventory/:id', admin, (req, res) => {
@@ -547,7 +556,7 @@ api.post('/rentals', admin, (req, res) => {
       if (!it) bad('Món đồ không tồn tại');
       if (it.available < i.qty) bad(`"${it.name}" chỉ còn ${it.available} cái`);
     }
-    const id = insert('rentals', { start_date: ymd(), ...d, deposit_status: d.deposit_amount ? 'holding' : 'none', status: 'out', created_at: now() });
+    const id = insert('rentals', { ...withDefaults({ start_date: ymd() }, d), deposit_status: d.deposit_amount ? 'holding' : 'none', status: 'out', created_at: now() });
     for (const i of items) insert('rental_items', { rental_id: id, ...i });
     return id;
   });
@@ -625,7 +634,7 @@ app.use('/api', api);
 
 // ---------- static ----------
 const pub = path.join(__dirname, 'public');
-app.use(express.static(pub, { index: false, maxAge: '1h' }));
+app.use(express.static(pub, { index: false })); // không cache lâu: luôn kiểm tra bản mới (ETag) sau mỗi lần deploy
 app.get(['/c/:token', '/p/:token'], (req, res) => res.sendFile(path.join(pub, 'public.html')));
 app.get('/', (req, res) => res.sendFile(path.join(pub, 'index.html')));
 

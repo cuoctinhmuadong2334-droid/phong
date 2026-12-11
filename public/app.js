@@ -28,7 +28,7 @@ const timeRange = (s) => [s.start_time, s.end_time].filter(Boolean).join(' – '
 const initials = (n) => String(n || '?').trim().split(/\s+/).slice(-1)[0][0]?.toUpperCase() || '?';
 const COLORS = ['#5b47e0', '#e11d48', '#0891b2', '#16a34a', '#d97706', '#9333ea', '#2563eb', '#db2777'];
 const avatar = (name, id) => `<div class="avatar" style="background:${COLORS[(id || 0) % COLORS.length]}">${esc(initials(name))}</div>`;
-const telLink = (p) => (p ? `tel:${String(p).replace(/\s/g, '')}` : '#');
+const telLink = (p) => (p ? esc(`tel:${String(p).replace(/[^\d+]/g, '')}`) : '#');
 const zaloLink = (p) => (p ? `https://zalo.me/${String(p).replace(/\D/g, '')}` : '#');
 const mapLink = (q) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q || '')}`;
 const origin = location.origin;
@@ -679,7 +679,7 @@ async function paymentModal(id) {
   const m = modal({
     title: `${PAY_KIND[p.kind]} · ${money(p.amount)}`,
     body: `<div style="margin-bottom:10px">${badge(PAY_STATUS, p.status)} ${p.paid_at ? `<span class="small muted">Nhận lúc ${fmtDT(p.paid_at)}</span>` : ''}</div>
-      ${p.qr_svg ? `<div class="qr-box">${p.qr_svg}<div class="small muted">Quét bằng app ngân hàng bất kỳ</div></div>` : `<div class="form-error">${esc(p.error || 'Không tạo được QR')} – vào Thêm → Cài đặt studio.</div>`}
+      ${DEMO ? '<div class="warn-box" style="margin:0 0 10px">Mã QR mẫu của bản dùng thử – KHÔNG chuyển tiền thật.</div>' : ''}${p.qr_svg ? `<div class="qr-box">${p.qr_svg}<div class="small muted">Quét bằng app ngân hàng bất kỳ</div></div>` : `<div class="form-error">${esc(p.error || 'Không tạo được QR')} – vào Thêm → Cài đặt studio.</div>`}
       <div class="card flat" style="margin-top:12px">
         <div class="copy-line"><span>Ngân hàng</span><b>${esc(p.bank_name || '')}</b></div>
         <div class="copy-line"><span>Số TK</span><b>${esc(p.bank_account || '')}</b><button data-c="${esc(p.bank_account || '')}">Copy</button></div>
