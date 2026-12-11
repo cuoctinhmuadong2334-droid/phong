@@ -1,0 +1,646 @@
+process.env.TZ = process.env.TZ || 'Asia/Ho_Chi_Minh';
+
+const express = require('express');
+const crypto = require('crypto');
+const path = require('path');
+const QRCode = require('qrcode');
+const { all, get, run, insert, update, tx, getSettings, setSetting } = require('./src/db');
+const { BANKS, buildVietQR, toTransferText, bankName } = require('./src/vietqr');
+const { seedTemplate, seedDemo } = require('./src/seed');
+
+const app = express();
+app.set('trust proxy', true);
+app.use(express.json({ limit: '2mb' }));
+
+// ---------- tiện ích ----------
+const pad = (n) => String(n).padStart(2, '0');
+const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const now = () => { const d = new Date(); return `${ymd(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const thisMonth = () => ymd().slice(0, 7);
+const token = (n = 16) => crypto.randomBytes(n).toString('hex');
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const money = (n) => (Number(n) || 0).toLocaleString('vi-VN') + ' đ';
+const fmtDate = (s) => (s ? s.split('-').reverse().join('/') : '');
+
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex');
+}
+function checkPassword(pw, stored) {
+  const [salt, hash] = String(stored).split(':');
+  if (!salt || !hash) return false;
+  const h = crypto.scryptSync(pw, salt, 64);
+  return crypto.timingSafeEqual(h, Buffer.from(hash, 'hex'));
+}
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const bad = (msg) => { throw new HttpError(400, msg); };
+const notFound = (what = 'Không tìm thấy') => { throw new HttpError(404, what); };
+
+// Lấy & ép kiểu field theo whitelist
+function pick(body, spec) {
+  const o = {};
+  for (const [k, type] of Object.entries(spec)) {
+    if (body[k] === undefined) continue;
+    let v = body[k];
+    if (v === '' || v === null) { o[k] = type === 'int' ? 0 : null; continue; }
+    if (type === 'int') { v = Math.round(Number(String(v).replace(/[^\d-]/g, ''))); if (!Number.isFinite(v)) bad(`Giá trị không hợp lệ: ${k}`); }
+    else if (type === 'id') { v = Number(v) || null; }
+    else if (type === 'date') { if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) bad(`Ngày không hợp lệ: ${k}`); }
+    else if (type === 'time') { if (!/^\d{2}:\d{2}$/.test(v)) bad(`Giờ không hợp lệ: ${k}`); }
+    else if (Array.isArray(type)) { if (!type.includes(v)) bad(`Giá trị không hợp lệ: ${k}`); }
+    else v = String(v).slice(0, 20000);
+    o[k] = v;
+  }
+  return o;
+}
+
+// ---------- auth ----------
+function parseCookies(h = '') {
+  return Object.fromEntries(h.split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+}
+function createSession(res, req, userId) {
+  const t = token(32);
+  const exp = new Date(Date.now() + 30 * 864e5);
+  insert('sessions', { token_hash: sha(t), user_id: userId, created_at: now(), expires_at: exp.toISOString() });
+  const secure = req.secure ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `sid=${t}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${30 * 86400}${secure}`);
+}
+function auth(req, res, next) {
+  const t = parseCookies(req.headers.cookie).sid;
+  const u = t && get(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.active=1`, sha(t), new Date().toISOString());
+  if (!u) return res.status(401).json({ error: 'Vui lòng đăng nhập' });
+  req.user = u;
+  next();
+}
+const admin = (req, res, next) => (req.user.role === 'admin' ? next() : res.status(403).json({ error: 'Chỉ quản lý studio mới có quyền này' }));
+const publicUser = (u) => ({ id: u.id, name: u.name, phone: u.phone, username: u.username, role: u.role, skills: u.skills, default_fee: u.default_fee, bank_info: u.bank_info, active: u.active });
+
+const loginAttempts = new Map();
+function rateLimit(key) {
+  const e = loginAttempts.get(key) || { n: 0, t: Date.now() };
+  if (Date.now() - e.t > 15 * 60e3) { e.n = 0; e.t = Date.now(); }
+  e.n++; loginAttempts.set(key, e);
+  if (e.n > 10) throw new HttpError(429, 'Thử quá nhiều lần, vui lòng đợi 15 phút');
+}
+
+const api = express.Router();
+
+api.get('/setup-status', (req, res) => {
+  const s = getSettings();
+  res.json({ needsSetup: !get('SELECT id FROM users LIMIT 1'), studio_name: s.studio_name || 'Studio' });
+});
+
+api.post('/setup', (req, res) => {
+  if (get('SELECT id FROM users LIMIT 1')) bad('Studio đã được thiết lập');
+  const { studio_name, name, username, password, demo } = req.body;
+  if (!studio_name || !name || !username || !password) bad('Vui lòng nhập đủ thông tin');
+  if (String(password).length < 6) bad('Mật khẩu tối thiểu 6 ký tự');
+  const id = tx(() => {
+    setSetting('studio_name', studio_name);
+    setSetting('deposit_percent', 30);
+    const id = insert('users', { name, username: String(username).trim().toLowerCase(), password_hash: hashPassword(password), role: 'admin', active: 1, created_at: now() });
+    seedTemplate(now());
+    if (demo) seedDemo({ now: now(), hashPassword, ymd });
+    return id;
+  });
+  createSession(res, req, id);
+  res.json({ ok: true });
+});
+
+api.post('/login', (req, res) => {
+  const { username, password } = req.body;
+  rateLimit(req.ip + ':' + username);
+  const u = get('SELECT * FROM users WHERE username=? AND active=1', String(username || '').trim().toLowerCase());
+  if (!u || !checkPassword(String(password || ''), u.password_hash)) bad('Sai tên đăng nhập hoặc mật khẩu');
+  loginAttempts.delete(req.ip + ':' + username);
+  createSession(res, req, u.id);
+  res.json({ ok: true });
+});
+
+// ---------- PUBLIC: khách xem hợp đồng / mã cọc ----------
+const studioPublic = () => {
+  const s = getSettings();
+  return { studio_name: s.studio_name, studio_phone: s.studio_phone, studio_address: s.studio_address };
+};
+
+api.get('/public/contracts/:token', (req, res) => {
+  const c = get(`SELECT c.*, cu.name customer_name, s.title show_title, s.date show_date FROM contracts c
+    LEFT JOIN customers cu ON cu.id=c.customer_id LEFT JOIN shows s ON s.id=c.show_id WHERE c.token=?`, req.params.token);
+  if (!c) notFound('Hợp đồng không tồn tại');
+  if (c.status === 'draft') bad('Hợp đồng chưa được gửi');
+  const payments = c.show_id ? all(`SELECT token, kind, amount, status FROM payments WHERE show_id=? AND status!='cancelled' ORDER BY id`, c.show_id) : [];
+  res.json({
+    ...studioPublic(), title: c.title, body: c.body, status: c.status, customer_name: c.customer_name,
+    show_title: c.show_title, show_date: c.show_date, signer_name: c.signer_name, signature: c.signature, signed_at: c.signed_at, payments,
+  });
+});
+
+api.post('/public/contracts/:token/sign', (req, res) => {
+  const c = get('SELECT * FROM contracts WHERE token=?', req.params.token);
+  if (!c) notFound('Hợp đồng không tồn tại');
+  if (c.status === 'signed') bad('Hợp đồng đã được ký');
+  if (c.status === 'draft') bad('Hợp đồng chưa được gửi');
+  const { signer_name, signature, agree } = req.body;
+  if (!agree) bad('Vui lòng xác nhận đã đọc và đồng ý');
+  if (!signer_name || String(signer_name).trim().length < 2) bad('Vui lòng nhập họ tên');
+  if (typeof signature !== 'string' || !signature.startsWith('data:image/png;base64,') || signature.length > 600000) bad('Chữ ký không hợp lệ');
+  tx(() => {
+    update('contracts', c.id, { status: 'signed', signer_name: String(signer_name).trim().slice(0, 120), signature, signed_at: now(), signed_ip: req.ip });
+    if (c.show_id) run(`UPDATE shows SET status='confirmed' WHERE id=? AND status='pending'`, c.show_id);
+  });
+  res.json({ ok: true });
+});
+
+async function paymentView(p) {
+  const s = getSettings();
+  const bin = s.bank_bin, account = s.bank_account;
+  let qr = null, error = null;
+  try {
+    const payload = buildVietQR({ bin, account, amount: p.amount, content: p.content });
+    qr = await QRCode.toString(payload, { type: 'svg', margin: 1, errorCorrectionLevel: 'M', width: 280 });
+  } catch (e) { error = e.message; }
+  return {
+    ...studioPublic(), kind: p.kind, amount: p.amount, content: toTransferText(p.content), status: p.status, paid_at: p.paid_at,
+    due_date: p.due_date, bank_name: bankName(bin), bank_account: account, bank_account_name: s.bank_account_name,
+    show_title: p.show_title, show_date: p.show_date, customer_name: p.customer_name, qr_svg: qr, error,
+  };
+}
+const PAYMENT_SELECT = `SELECT p.*, s.title show_title, s.date show_date, c.name customer_name FROM payments p
+  LEFT JOIN shows s ON s.id=p.show_id LEFT JOIN customers c ON c.id=p.customer_id`;
+
+api.get('/public/payments/:token', async (req, res) => {
+  const p = get(`${PAYMENT_SELECT} WHERE p.token=?`, req.params.token);
+  if (!p || p.status === 'cancelled') notFound('Yêu cầu thanh toán không tồn tại');
+  res.json(await paymentView(p));
+});
+
+// ---------- từ đây cần đăng nhập ----------
+api.use(auth);
+
+api.post('/logout', (req, res) => {
+  const t = parseCookies(req.headers.cookie).sid;
+  if (t) run('DELETE FROM sessions WHERE token_hash=?', sha(t));
+  res.setHeader('Set-Cookie', 'sid=; HttpOnly; Path=/; Max-Age=0');
+  res.json({ ok: true });
+});
+
+api.get('/me', (req, res) => {
+  const s = getSettings();
+  const settings = req.user.role === 'admin' ? s : { studio_name: s.studio_name };
+  res.json({ user: publicUser(req.user), settings, banks: BANKS });
+});
+
+api.put('/me', (req, res) => {
+  const d = pick(req.body, { name: 'text', phone: 'text', bank_info: 'text' });
+  if (d.name === null) bad('Tên không được trống');
+  update('users', req.user.id, d);
+  res.json({ ok: true });
+});
+
+api.post('/me/password', (req, res) => {
+  const { old_password, new_password } = req.body;
+  if (!checkPassword(String(old_password || ''), req.user.password_hash)) bad('Mật khẩu cũ không đúng');
+  if (String(new_password || '').length < 6) bad('Mật khẩu mới tối thiểu 6 ký tự');
+  update('users', req.user.id, { password_hash: hashPassword(new_password) });
+  res.json({ ok: true });
+});
+
+api.put('/settings', admin, (req, res) => {
+  const keys = ['studio_name', 'studio_phone', 'studio_address', 'bank_bin', 'bank_account', 'bank_account_name', 'deposit_percent', 'payroll_note'];
+  for (const k of keys) if (req.body[k] !== undefined) setSetting(k, k === 'bank_account_name' ? toTransferText(req.body[k], 60) : req.body[k]);
+  res.json({ ok: true, settings: getSettings() });
+});
+
+// ---------- Ekip / tài khoản ----------
+api.get('/users', (req, res) => {
+  const rows = all('SELECT * FROM users ORDER BY active DESC, role, name').map(publicUser);
+  // Thành viên chỉ thấy tên + vai trò của đồng đội
+  res.json(req.user.role === 'admin' ? rows : rows.filter((u) => u.active).map((u) => ({ id: u.id, name: u.name, skills: u.skills })));
+});
+
+const USER_SPEC = { name: 'text', phone: 'text', username: 'text', role: ['admin', 'member'], skills: 'text', default_fee: 'int', bank_info: 'text', active: 'int' };
+api.post('/users', admin, (req, res) => {
+  const d = pick(req.body, USER_SPEC);
+  if (!d.name || !d.username) bad('Cần nhập tên và tên đăng nhập');
+  if (!req.body.password || String(req.body.password).length < 6) bad('Mật khẩu tối thiểu 6 ký tự');
+  d.username = d.username.trim().toLowerCase();
+  if (get('SELECT id FROM users WHERE username=?', d.username)) bad('Tên đăng nhập đã tồn tại');
+  const id = insert('users', { role: 'member', active: 1, ...d, password_hash: hashPassword(req.body.password), created_at: now() });
+  res.json({ id });
+});
+api.put('/users/:id', admin, (req, res) => {
+  const d = pick(req.body, USER_SPEC);
+  if (d.username) {
+    d.username = d.username.trim().toLowerCase();
+    if (get('SELECT id FROM users WHERE username=? AND id!=?', d.username, req.params.id)) bad('Tên đăng nhập đã tồn tại');
+  }
+  if (Number(req.params.id) === req.user.id && (d.role === 'member' || d.active === 0)) bad('Không thể tự hạ quyền / khóa chính mình');
+  if (req.body.password) {
+    if (String(req.body.password).length < 6) bad('Mật khẩu tối thiểu 6 ký tự');
+    d.password_hash = hashPassword(req.body.password);
+    run('DELETE FROM sessions WHERE user_id=?', req.params.id);
+  }
+  if (d.active === 0) run('DELETE FROM sessions WHERE user_id=?', req.params.id);
+  update('users', req.params.id, d);
+  res.json({ ok: true });
+});
+
+// ---------- Khách hàng ----------
+const CUSTOMER_SPEC = { name: 'text', phone: 'text', email: 'text', address: 'text', social: 'text', note: 'text' };
+api.get('/customers', admin, (req, res) => {
+  res.json(all(`SELECT c.*,
+    (SELECT COUNT(*) FROM shows s WHERE s.customer_id=c.id) show_count,
+    (SELECT COALESCE(SUM(amount),0) FROM payments p WHERE p.customer_id=c.id AND p.status='paid') paid_total
+    FROM customers c ORDER BY c.id DESC`));
+});
+api.get('/customers/:id', admin, (req, res) => {
+  const c = get('SELECT * FROM customers WHERE id=?', req.params.id);
+  if (!c) notFound();
+  c.shows = all('SELECT * FROM shows WHERE customer_id=? ORDER BY date DESC', c.id);
+  c.payments = all('SELECT * FROM payments WHERE customer_id=? ORDER BY id DESC', c.id);
+  c.rentals = all('SELECT * FROM rentals WHERE customer_id=? ORDER BY id DESC', c.id);
+  res.json(c);
+});
+api.post('/customers', admin, (req, res) => {
+  const d = pick(req.body, CUSTOMER_SPEC);
+  if (!d.name) bad('Cần nhập tên khách');
+  res.json({ id: insert('customers', { ...d, created_at: now() }) });
+});
+api.put('/customers/:id', admin, (req, res) => { update('customers', req.params.id, pick(req.body, CUSTOMER_SPEC)); res.json({ ok: true }); });
+api.delete('/customers/:id', admin, (req, res) => { run('DELETE FROM customers WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+// ---------- Show / lịch chụp ----------
+const SHOW_STATUS = ['pending', 'confirmed', 'done', 'cancelled'];
+const SHOW_SPEC = {
+  title: 'text', customer_id: 'id', type: 'text', date: 'date', start_time: 'time', end_time: 'time', location: 'text', package: 'text',
+  price: 'int', deposit_amount: 'int', status: SHOW_STATUS, delivery_date: 'date', delivery_status: ['none', 'editing', 'delivered'], note: 'text',
+};
+const SHOW_SELECT = `SELECT s.*, c.name customer_name, c.phone customer_phone,
+  (SELECT COALESCE(SUM(amount),0) FROM payments p WHERE p.show_id=s.id AND p.status='paid' AND p.kind!='rental_deposit') paid,
+  (SELECT COUNT(*) FROM assignments a WHERE a.show_id=s.id AND a.status!='declined') crew_count,
+  (SELECT GROUP_CONCAT(u.name, ', ') FROM assignments a JOIN users u ON u.id=a.user_id WHERE a.show_id=s.id AND a.status!='declined') crew_names,
+  (SELECT COUNT(*) FROM assignments a WHERE a.show_id=s.id AND a.status='pending') crew_pending,
+  (SELECT COUNT(*) FROM assignments a WHERE a.show_id=s.id AND a.status='declined') crew_declined,
+  (SELECT status FROM contracts k WHERE k.show_id=s.id ORDER BY k.id DESC LIMIT 1) contract_status
+  FROM shows s LEFT JOIN customers c ON c.id=s.customer_id`;
+const MEMBER_HIDDEN = ['price', 'deposit_amount', 'paid', 'contract_status'];
+const forMember = (s) => { for (const k of MEMBER_HIDDEN) delete s[k]; return s; };
+
+api.get('/shows', (req, res) => {
+  const where = [], p = [];
+  if (req.query.from) { where.push('s.date>=?'); p.push(req.query.from); }
+  if (req.query.to) { where.push('s.date<=?'); p.push(req.query.to); }
+  if (req.query.status) { where.push('s.status=?'); p.push(req.query.status); }
+  if (req.query.customer_id) { where.push('s.customer_id=?'); p.push(req.query.customer_id); }
+  if (req.query.q) { where.push('(s.title LIKE ? OR c.name LIKE ? OR s.location LIKE ? OR c.phone LIKE ?)'); const q = `%${req.query.q}%`; p.push(q, q, q, q); }
+  if (req.user.role !== 'admin') {
+    where.push(`EXISTS (SELECT 1 FROM assignments a WHERE a.show_id=s.id AND a.user_id=?)`); p.push(req.user.id);
+  }
+  const order = req.query.order === 'desc' ? 'DESC' : 'ASC';
+  let rows = all(`${SHOW_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.date ${order}, s.start_time ${order}`, ...p);
+  if (req.user.role !== 'admin') {
+    const mine = Object.fromEntries(all('SELECT * FROM assignments WHERE user_id=?', req.user.id).map((a) => [a.show_id, a]));
+    rows = rows.map((s) => ({ ...forMember(s), my_assignment: mine[s.id] }));
+  }
+  res.json(rows);
+});
+
+api.get('/shows/:id', (req, res) => {
+  const s = get(`${SHOW_SELECT} WHERE s.id=?`, req.params.id);
+  if (!s) notFound('Không tìm thấy show');
+  s.assignments = all(`SELECT a.*, u.name user_name, u.phone user_phone FROM assignments a JOIN users u ON u.id=a.user_id WHERE a.show_id=? ORDER BY a.id`, s.id);
+  if (req.user.role !== 'admin') {
+    const mine = s.assignments.find((a) => a.user_id === req.user.id);
+    if (!mine) throw new HttpError(403, 'Bạn không tham gia show này');
+    forMember(s);
+    s.my_assignment = mine;
+    s.assignments = s.assignments.map((a) => (a.user_id === req.user.id ? a : { id: a.id, user_name: a.user_name, user_phone: a.user_phone, role: a.role, status: a.status }));
+    return res.json(s);
+  }
+  s.customer = s.customer_id ? get('SELECT * FROM customers WHERE id=?', s.customer_id) : null;
+  s.contracts = all('SELECT id, title, status, token, signer_name, signed_at, created_at FROM contracts WHERE show_id=? ORDER BY id DESC', s.id);
+  s.payments = all('SELECT * FROM payments WHERE show_id=? ORDER BY id', s.id);
+  s.rentals = all('SELECT * FROM rentals WHERE show_id=? ORDER BY id', s.id);
+  s.expenses = all('SELECT * FROM expenses WHERE show_id=? ORDER BY date', s.id);
+  res.json(s);
+});
+
+api.post('/shows', admin, (req, res) => {
+  const d = pick(req.body, SHOW_SPEC);
+  if (!d.title || !d.date) bad('Cần nhập tên show và ngày chụp');
+  // Tạo khách mới nhanh nếu có
+  if (!d.customer_id && req.body.new_customer_name) {
+    d.customer_id = insert('customers', { name: String(req.body.new_customer_name), phone: req.body.new_customer_phone || null, created_at: now() });
+  }
+  res.json({ id: insert('shows', { status: 'pending', ...d, created_at: now() }) });
+});
+api.put('/shows/:id', admin, (req, res) => {
+  const d = pick(req.body, SHOW_SPEC);
+  if (d.title === null || d.date === null) bad('Tên show và ngày chụp không được trống');
+  update('shows', req.params.id, d);
+  res.json({ ok: true });
+});
+api.delete('/shows/:id', admin, (req, res) => { run('DELETE FROM shows WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+// Giao việc
+const ASG_SPEC = { user_id: 'id', role: 'text', fee: 'int', status: ['pending', 'accepted', 'declined'], note: 'text' };
+api.get('/availability', admin, (req, res) => {
+  // Ai đã có lịch trong ngày này?
+  const rows = all(`SELECT a.user_id, s.id show_id, s.title, s.start_time, s.end_time FROM assignments a JOIN shows s ON s.id=a.show_id
+    WHERE s.date=? AND s.status!='cancelled' AND a.status!='declined' AND s.id!=?`, req.query.date, Number(req.query.exclude) || 0);
+  res.json(rows);
+});
+api.post('/shows/:id/assignments', admin, (req, res) => {
+  const d = pick(req.body, ASG_SPEC);
+  if (!d.user_id) bad('Chọn thành viên ekip');
+  if (!get('SELECT id FROM shows WHERE id=?', req.params.id)) notFound();
+  if (get('SELECT id FROM assignments WHERE show_id=? AND user_id=?', req.params.id, d.user_id)) bad('Thành viên này đã được giao show');
+  res.json({ id: insert('assignments', { status: 'pending', ...d, show_id: Number(req.params.id), created_at: now() }) });
+});
+api.put('/assignments/:id', admin, (req, res) => { update('assignments', req.params.id, pick(req.body, ASG_SPEC)); res.json({ ok: true }); });
+api.delete('/assignments/:id', admin, (req, res) => { run('DELETE FROM assignments WHERE id=?', req.params.id); res.json({ ok: true }); });
+api.post('/assignments/:id/respond', (req, res) => {
+  const a = get('SELECT * FROM assignments WHERE id=?', req.params.id);
+  if (!a || a.user_id !== req.user.id) notFound();
+  const d = pick(req.body, { status: ['accepted', 'declined'], note: 'text' });
+  if (!d.status) bad('Thiếu trạng thái');
+  update('assignments', a.id, d);
+  res.json({ ok: true });
+});
+
+// ---------- Chi phí show ----------
+api.post('/expenses', admin, (req, res) => {
+  const d = pick(req.body, { show_id: 'id', date: 'date', category: 'text', amount: 'int', note: 'text' });
+  if (!d.amount) bad('Nhập số tiền');
+  res.json({ id: insert('expenses', { date: ymd(), ...d, created_at: now() }) });
+});
+api.delete('/expenses/:id', admin, (req, res) => { run('DELETE FROM expenses WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+// ---------- Lương ekip ----------
+function payrollFor(userId, month) {
+  const items = all(`SELECT a.id, a.role, a.fee, a.status, s.id show_id, s.title, s.date, s.status show_status FROM assignments a
+    JOIN shows s ON s.id=a.show_id WHERE a.user_id=? AND substr(s.date,1,7)=? AND s.status!='cancelled' AND a.status!='declined' ORDER BY s.date`, userId, month);
+  const adjustments = all('SELECT * FROM payroll_adjustments WHERE user_id=? AND month=? ORDER BY id', userId, month);
+  const payments = all('SELECT * FROM payroll_payments WHERE user_id=? AND month=? ORDER BY id', userId, month);
+  const fees = items.reduce((t, i) => t + i.fee, 0);
+  const adj = adjustments.reduce((t, i) => t + i.amount, 0);
+  const paid = payments.reduce((t, i) => t + i.amount, 0);
+  return { items, adjustments, payments, fees, adj, total: fees + adj, paid, remaining: fees + adj - paid };
+}
+api.get('/payroll', admin, (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : thisMonth();
+  const users = all('SELECT * FROM users ORDER BY role DESC, name');
+  const rows = users.map((u) => ({ user: publicUser(u), ...payrollFor(u.id, month) }))
+    .filter((r) => r.user.active || r.items.length || r.adjustments.length || r.payments.length);
+  res.json({ month, rows, total: rows.reduce((t, r) => t + r.total, 0), paid: rows.reduce((t, r) => t + r.paid, 0) });
+});
+api.get('/my/payroll', (req, res) => {
+  const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : thisMonth();
+  res.json({ month, user: publicUser(req.user), ...payrollFor(req.user.id, month) });
+});
+api.post('/payroll/adjustments', admin, (req, res) => {
+  const d = pick(req.body, { user_id: 'id', month: 'text', amount: 'int', note: 'text' });
+  if (!d.user_id || !/^\d{4}-\d{2}$/.test(d.month || '') || !d.amount) bad('Thiếu thông tin');
+  res.json({ id: insert('payroll_adjustments', { ...d, created_at: now() }) });
+});
+api.delete('/payroll/adjustments/:id', admin, (req, res) => { run('DELETE FROM payroll_adjustments WHERE id=?', req.params.id); res.json({ ok: true }); });
+api.post('/payroll/payments', admin, (req, res) => {
+  const d = pick(req.body, { user_id: 'id', month: 'text', amount: 'int', note: 'text' });
+  if (!d.user_id || !/^\d{4}-\d{2}$/.test(d.month || '') || !d.amount) bad('Thiếu thông tin');
+  res.json({ id: insert('payroll_payments', { ...d, paid_at: now() }) });
+});
+api.delete('/payroll/payments/:id', admin, (req, res) => { run('DELETE FROM payroll_payments WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+// ---------- Hợp đồng ----------
+api.get('/templates', admin, (req, res) => res.json(all('SELECT * FROM contract_templates ORDER BY id')));
+api.post('/templates', admin, (req, res) => {
+  const d = pick(req.body, { name: 'text', body: 'text' });
+  if (!d.name || !d.body) bad('Cần tên và nội dung mẫu');
+  res.json({ id: insert('contract_templates', { ...d, created_at: now() }) });
+});
+api.put('/templates/:id', admin, (req, res) => { update('contract_templates', req.params.id, pick(req.body, { name: 'text', body: 'text' })); res.json({ ok: true }); });
+api.delete('/templates/:id', admin, (req, res) => { run('DELETE FROM contract_templates WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+function renderTemplate(body, show) {
+  const st = getSettings();
+  const c = show?.customer_id ? get('SELECT * FROM customers WHERE id=?', show.customer_id) : {};
+  const deposit = show?.deposit_amount || 0;
+  const vars = {
+    today: fmtDate(ymd()), studio_name: st.studio_name, studio_phone: st.studio_phone, studio_address: st.studio_address,
+    customer_name: c?.name, customer_phone: c?.phone, customer_address: c?.address, customer_email: c?.email,
+    show_title: show?.title, show_date: fmtDate(show?.date), show_time: [show?.start_time, show?.end_time].filter(Boolean).join(' – '),
+    location: show?.location, package: show?.package, show_type: show?.type,
+    price: money(show?.price), deposit: money(deposit), remaining: money((show?.price || 0) - deposit), note: show?.note,
+  };
+  return body.replace(/\{\{\s*(\w+)\s*\}\}/g, (m, k) => (k in vars ? (vars[k] ?? '') || '……………' : m));
+}
+
+api.get('/contracts', admin, (req, res) => {
+  res.json(all(`SELECT k.id, k.title, k.status, k.token, k.signer_name, k.signed_at, k.created_at, k.show_id, s.title show_title, s.date show_date, c.name customer_name
+    FROM contracts k LEFT JOIN shows s ON s.id=k.show_id LEFT JOIN customers c ON c.id=k.customer_id ORDER BY k.id DESC`));
+});
+api.get('/contracts/:id', admin, (req, res) => {
+  const k = get(`SELECT k.*, s.title show_title, c.name customer_name, c.phone customer_phone FROM contracts k
+    LEFT JOIN shows s ON s.id=k.show_id LEFT JOIN customers c ON c.id=k.customer_id WHERE k.id=?`, req.params.id);
+  if (!k) notFound();
+  res.json(k);
+});
+api.post('/contracts', admin, (req, res) => {
+  const show = req.body.show_id ? get('SELECT * FROM shows WHERE id=?', req.body.show_id) : null;
+  const tpl = req.body.template_id ? get('SELECT * FROM contract_templates WHERE id=?', req.body.template_id) : null;
+  const body = req.body.body || (tpl ? renderTemplate(tpl.body, show) : null);
+  if (!body) bad('Chọn mẫu hợp đồng');
+  const id = insert('contracts', {
+    show_id: show?.id, customer_id: show?.customer_id || req.body.customer_id || null,
+    title: req.body.title || `Hợp đồng ${show ? show.title : ''}`.trim(), body, token: token(16), status: 'draft', created_at: now(),
+  });
+  res.json({ id });
+});
+api.put('/contracts/:id', admin, (req, res) => {
+  const k = get('SELECT * FROM contracts WHERE id=?', req.params.id);
+  if (!k) notFound();
+  if (k.status === 'signed') bad('Hợp đồng đã ký, không thể sửa');
+  const d = pick(req.body, { title: 'text', body: 'text', status: ['draft', 'sent'] });
+  update('contracts', k.id, d);
+  res.json({ ok: true });
+});
+api.delete('/contracts/:id', admin, (req, res) => { run('DELETE FROM contracts WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+// ---------- Thanh toán / cọc VietQR ----------
+const PAY_SPEC = { show_id: 'id', customer_id: 'id', rental_id: 'id', kind: ['deposit', 'final', 'rental_deposit', 'other'], amount: 'int', content: 'text', due_date: 'date', note: 'text', method: 'text' };
+api.get('/payments', admin, (req, res) => {
+  const where = [], p = [];
+  if (req.query.status) { where.push('p.status=?'); p.push(req.query.status); }
+  res.json(all(`${PAYMENT_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY CASE p.status WHEN 'pending' THEN 0 ELSE 1 END, COALESCE(p.due_date, p.created_at) DESC`, ...p));
+});
+api.get('/payments/:id/qr', admin, async (req, res) => {
+  const p = get(`${PAYMENT_SELECT} WHERE p.id=?`, req.params.id);
+  if (!p) notFound();
+  res.json({ ...(await paymentView(p)), token: p.token });
+});
+api.post('/payments', admin, (req, res) => {
+  const d = pick(req.body, PAY_SPEC);
+  if (!d.amount || d.amount <= 0) bad('Nhập số tiền');
+  if (d.show_id && !d.customer_id) d.customer_id = get('SELECT customer_id FROM shows WHERE id=?', d.show_id)?.customer_id;
+  if (d.rental_id && !d.customer_id) d.customer_id = get('SELECT customer_id FROM rentals WHERE id=?', d.rental_id)?.customer_id;
+  if (!d.content) {
+    const cust = d.customer_id ? get('SELECT name FROM customers WHERE id=?', d.customer_id)?.name : '';
+    const prefix = { deposit: 'COC', final: 'TT', rental_deposit: 'COC DO', other: 'TT' }[d.kind || 'deposit'];
+    const ref = d.show_id ? `S${d.show_id}` : d.rental_id ? `T${d.rental_id}` : '';
+    d.content = toTransferText(`${prefix} ${ref} ${cust}`, 25);
+  }
+  const status = req.body.status === 'paid' ? 'paid' : 'pending';
+  const id = insert('payments', { kind: 'deposit', ...d, status, paid_at: status === 'paid' ? now() : null, token: token(12), created_at: now() });
+  res.json({ id });
+});
+api.put('/payments/:id', admin, (req, res) => {
+  const d = pick(req.body, { ...PAY_SPEC, status: ['pending', 'paid', 'cancelled'] });
+  if (d.status === 'paid') d.paid_at = req.body.paid_at || now();
+  if (d.status === 'pending') d.paid_at = null;
+  update('payments', req.params.id, d);
+  res.json({ ok: true });
+});
+api.delete('/payments/:id', admin, (req, res) => { run('DELETE FROM payments WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+// ---------- Kho đồ & cho thuê ----------
+const ITEM_SPEC = { name: 'text', category: 'text', size: 'text', quantity: 'int', rental_price: 'int', deposit_amount: 'int', condition: 'text', note: 'text' };
+const ITEM_SELECT = `SELECT i.*, i.quantity - COALESCE((SELECT SUM(ri.qty) FROM rental_items ri JOIN rentals r ON r.id=ri.rental_id WHERE ri.item_id=i.id AND r.status='out'),0) available FROM inventory_items i`;
+api.get('/inventory', admin, (req, res) => res.json(all(`${ITEM_SELECT} ORDER BY i.category, i.name`)));
+api.post('/inventory', admin, (req, res) => {
+  const d = pick(req.body, ITEM_SPEC);
+  if (!d.name) bad('Nhập tên đồ');
+  res.json({ id: insert('inventory_items', { quantity: 1, ...d, created_at: now() }) });
+});
+api.put('/inventory/:id', admin, (req, res) => { update('inventory_items', req.params.id, pick(req.body, ITEM_SPEC)); res.json({ ok: true }); });
+api.delete('/inventory/:id', admin, (req, res) => {
+  if (get(`SELECT 1 FROM rental_items ri JOIN rentals r ON r.id=ri.rental_id WHERE ri.item_id=? AND r.status='out'`, req.params.id)) bad('Đồ đang được cho thuê, không thể xóa');
+  run('DELETE FROM inventory_items WHERE id=?', req.params.id);
+  res.json({ ok: true });
+});
+
+const RENTAL_SELECT = `SELECT r.*, c.name customer_name, c.phone customer_phone, s.title show_title,
+  (SELECT GROUP_CONCAT(i.name || ' x' || ri.qty, ', ') FROM rental_items ri JOIN inventory_items i ON i.id=ri.item_id WHERE ri.rental_id=r.id) items_text,
+  (SELECT COALESCE(SUM(amount),0) FROM payments p WHERE p.rental_id=r.id AND p.status='paid') deposit_paid
+  FROM rentals r LEFT JOIN customers c ON c.id=r.customer_id LEFT JOIN shows s ON s.id=r.show_id`;
+api.get('/rentals', admin, (req, res) => {
+  const where = req.query.status ? 'WHERE r.status=?' : '';
+  res.json(all(`${RENTAL_SELECT} ${where} ORDER BY CASE r.status WHEN 'out' THEN 0 ELSE 1 END, r.due_date`, ...(req.query.status ? [req.query.status] : [])));
+});
+api.get('/rentals/:id', admin, (req, res) => {
+  const r = get(`${RENTAL_SELECT} WHERE r.id=?`, req.params.id);
+  if (!r) notFound();
+  r.items = all('SELECT ri.*, i.name, i.category, i.size FROM rental_items ri JOIN inventory_items i ON i.id=ri.item_id WHERE ri.rental_id=?', r.id);
+  r.payments = all('SELECT * FROM payments WHERE rental_id=? ORDER BY id', r.id);
+  res.json(r);
+});
+const RENTAL_SPEC = { customer_id: 'id', show_id: 'id', start_date: 'date', due_date: 'date', rental_fee: 'int', deposit_amount: 'int', note: 'text' };
+api.post('/rentals', admin, (req, res) => {
+  const d = pick(req.body, RENTAL_SPEC);
+  const items = (Array.isArray(req.body.items) ? req.body.items : []).map((i) => ({ item_id: Number(i.item_id), qty: Math.max(1, Number(i.qty) || 1) })).filter((i) => i.item_id);
+  if (!items.length) bad('Chọn ít nhất 1 món đồ');
+  if (!d.customer_id && req.body.new_customer_name) d.customer_id = insert('customers', { name: String(req.body.new_customer_name), phone: req.body.new_customer_phone || null, created_at: now() });
+  if (!d.customer_id) bad('Chọn khách thuê');
+  const id = tx(() => {
+    for (const i of items) {
+      const it = get(`${ITEM_SELECT} WHERE i.id=?`, i.item_id);
+      if (!it) bad('Món đồ không tồn tại');
+      if (it.available < i.qty) bad(`"${it.name}" chỉ còn ${it.available} cái`);
+    }
+    const id = insert('rentals', { start_date: ymd(), ...d, deposit_status: d.deposit_amount ? 'holding' : 'none', status: 'out', created_at: now() });
+    for (const i of items) insert('rental_items', { rental_id: id, ...i });
+    return id;
+  });
+  res.json({ id });
+});
+api.put('/rentals/:id', admin, (req, res) => { update('rentals', req.params.id, pick(req.body, RENTAL_SPEC)); res.json({ ok: true }); });
+api.post('/rentals/:id/return', admin, (req, res) => {
+  const r = get('SELECT * FROM rentals WHERE id=?', req.params.id);
+  if (!r) notFound();
+  if (r.status === 'returned') bad('Đã trả đồ rồi');
+  const refund = Math.max(0, Math.min(r.deposit_amount, Number(req.body.refund_amount ?? r.deposit_amount) || 0));
+  const deposit_status = !r.deposit_amount ? 'none' : refund >= r.deposit_amount ? 'refunded' : refund === 0 ? 'deducted' : 'partial';
+  update('rentals', r.id, { status: 'returned', returned_at: now(), deposit_refunded: refund, deposit_status, return_note: req.body.return_note || null });
+  res.json({ ok: true });
+});
+api.delete('/rentals/:id', admin, (req, res) => { run('DELETE FROM rentals WHERE id=?', req.params.id); res.json({ ok: true }); });
+
+// ---------- Tổng quan ----------
+api.get('/dashboard', (req, res) => {
+  const today = ymd();
+  const in14 = ymd(new Date(Date.now() + 14 * 864e5));
+  if (req.user.role !== 'admin') {
+    const upcoming = all(`${SHOW_SELECT} WHERE s.date>=? AND s.status!='cancelled' AND EXISTS (SELECT 1 FROM assignments a WHERE a.show_id=s.id AND a.user_id=? AND a.status!='declined') ORDER BY s.date, s.start_time LIMIT 20`, today, req.user.id).map(forMember);
+    const mine = Object.fromEntries(all('SELECT * FROM assignments WHERE user_id=?', req.user.id).map((a) => [a.show_id, a]));
+    return res.json({ upcoming: upcoming.map((s) => ({ ...s, my_assignment: mine[s.id] })), payroll: payrollFor(req.user.id, thisMonth()) });
+  }
+  const m = thisMonth();
+  const stat = get(`SELECT COUNT(*) shows, COALESCE(SUM(price),0) revenue FROM shows WHERE substr(date,1,7)=? AND status!='cancelled'`, m);
+  const collected = get(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE status='paid' AND kind!='rental_deposit' AND substr(paid_at,1,7)=?`, m).v;
+  const expenses = get(`SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE substr(date,1,7)=?`, m).v;
+  const pendingPay = get(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM payments WHERE status='pending'`);
+  const unsigned = get(`SELECT COUNT(*) n FROM contracts WHERE status!='signed'`).n;
+  const rentalsOut = get(`SELECT COUNT(*) n, COALESCE(SUM(deposit_amount),0) v FROM rentals WHERE status='out'`);
+  const payroll = all('SELECT id FROM users').map((u) => payrollFor(u.id, m)).reduce((t, r) => ({ total: t.total + r.total, paid: t.paid + r.paid }), { total: 0, paid: 0 });
+  res.json({
+    month: m,
+    stats: { shows: stat.shows, revenue: stat.revenue, collected, expenses, pending_count: pendingPay.n, pending_amount: pendingPay.v, unsigned, rentals_out: rentalsOut.n, deposit_holding: rentalsOut.v, payroll_total: payroll.total, payroll_paid: payroll.paid },
+    today: all(`${SHOW_SELECT} WHERE s.date=? AND s.status!='cancelled' ORDER BY s.start_time`, today),
+    upcoming: all(`${SHOW_SELECT} WHERE s.date>? AND s.date<=? AND s.status!='cancelled' ORDER BY s.date, s.start_time`, today, in14),
+    no_crew: all(`${SHOW_SELECT} WHERE s.date>=? AND s.status!='cancelled' AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.show_id=s.id AND a.status!='declined') ORDER BY s.date LIMIT 10`, today),
+    declined: all(`SELECT a.*, u.name user_name, s.title, s.date FROM assignments a JOIN users u ON u.id=a.user_id JOIN shows s ON s.id=a.show_id WHERE a.status='declined' AND s.date>=? AND s.status!='cancelled' ORDER BY s.date`, today),
+    overdue_payments: all(`${PAYMENT_SELECT} WHERE p.status='pending' AND p.due_date IS NOT NULL AND p.due_date<? ORDER BY p.due_date`, today),
+    no_deposit: all(`${SHOW_SELECT} WHERE s.date>=? AND s.status!='cancelled' AND s.deposit_amount>0 AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.show_id=s.id AND p.status='paid' AND p.kind='deposit') ORDER BY s.date LIMIT 10`, today),
+    overdue_rentals: all(`${RENTAL_SELECT} WHERE r.status='out' AND r.due_date<? ORDER BY r.due_date`, today),
+    to_deliver: all(`${SHOW_SELECT} WHERE s.status='done' AND COALESCE(s.delivery_status,'none')!='delivered' ORDER BY COALESCE(s.delivery_date, s.date) LIMIT 10`),
+  });
+});
+
+// ---------- Báo cáo / sao lưu ----------
+api.get('/report', admin, (req, res) => {
+  const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : String(new Date().getFullYear());
+  const months = [];
+  for (let i = 1; i <= 12; i++) {
+    const m = `${year}-${pad(i)}`;
+    const s = get(`SELECT COUNT(*) n, COALESCE(SUM(price),0) v FROM shows WHERE substr(date,1,7)=? AND status!='cancelled'`, m);
+    const collected = get(`SELECT COALESCE(SUM(amount),0) v FROM payments WHERE status='paid' AND kind!='rental_deposit' AND substr(paid_at,1,7)=?`, m).v;
+    const rental = get(`SELECT COALESCE(SUM(rental_fee),0) v FROM rentals WHERE substr(start_date,1,7)=?`, m).v;
+    const expenses = get(`SELECT COALESCE(SUM(amount),0) v FROM expenses WHERE substr(date,1,7)=?`, m).v;
+    const payroll = all('SELECT id FROM users').reduce((t, u) => t + payrollFor(u.id, m).total, 0);
+    months.push({ month: m, shows: s.n, revenue: s.v, collected, rental, expenses, payroll, profit: s.v + rental - expenses - payroll });
+  }
+  const byType = all(`SELECT COALESCE(type,'Khác') type, COUNT(*) n, COALESCE(SUM(price),0) v FROM shows WHERE substr(date,1,4)=? AND status!='cancelled' GROUP BY 1 ORDER BY v DESC`, year);
+  res.json({ year, months, byType });
+});
+
+api.get('/export', admin, (req, res) => {
+  const tables = ['settings', 'customers', 'shows', 'assignments', 'payroll_adjustments', 'payroll_payments', 'contract_templates', 'contracts', 'payments', 'inventory_items', 'rentals', 'rental_items', 'expenses'];
+  const data = { exported_at: now(), users: all('SELECT * FROM users').map(publicUser) };
+  for (const t of tables) data[t] = all(`SELECT * FROM ${t}`);
+  res.setHeader('Content-Disposition', `attachment; filename="studio-backup-${ymd()}.json"`);
+  res.json(data);
+});
+
+app.use('/api', api);
+
+// ---------- static ----------
+const pub = path.join(__dirname, 'public');
+app.use(express.static(pub, { index: false, maxAge: '1h' }));
+app.get(['/c/:token', '/p/:token'], (req, res) => res.sendFile(path.join(pub, 'public.html')));
+app.get('/', (req, res) => res.sendFile(path.join(pub, 'index.html')));
+
+app.use((err, req, res, next) => {
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Dữ liệu gửi lên không hợp lệ' });
+  console.error(err);
+  res.status(500).json({ error: 'Lỗi máy chủ' });
+});
+
+// Dọn session hết hạn
+run('DELETE FROM sessions WHERE expires_at<?', new Date().toISOString());
+
+const PORT = Number(process.env.PORT) || 3000;
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`Studio Manager đang chạy: http://localhost:${PORT}`));
+}
+module.exports = app;

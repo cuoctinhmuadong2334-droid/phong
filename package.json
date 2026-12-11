@@ -1,0 +1,28 @@
+{
+  "name": "studio-manager",
+  "version": "1.0.0",
+  "description": "Quản lý studio chụp ảnh: lịch chụp, giao việc & lương ekip, hợp đồng ký online, cọc VietQR, kho đồ",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --watch --disable-warning=ExperimentalWarning server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cuoctinhmuadong2334-droid/phong.git"
+  },
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/cuoctinhmuadong2334-droid/phong/issues"
+  },
+  "homepage": "https://github.com/cuoctinhmuadong2334-droid/phong#readme",
+  "dependencies": {
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22.5"
+  }
+}
