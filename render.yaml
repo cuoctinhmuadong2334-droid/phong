@@ -1,0 +1,20 @@
+# Render Blueprint – gói MIỄN PHÍ, dữ liệu lưu ở Turso (database SQLite miễn phí trên mạng)
+# Khi tạo Blueprint, Render sẽ hỏi DB_URL và DB_AUTH_TOKEN: dán giá trị lấy từ Turso.
+services:
+  - type: web
+    name: studio-manager
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/setup-status
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: TZ
+        value: Asia/Ho_Chi_Minh
+      - key: DB_URL
+        sync: false
+      - key: DB_AUTH_TOKEN
+        sync: false
