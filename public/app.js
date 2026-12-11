@@ -224,6 +224,43 @@ function formModal({ title, fields, values = {}, submit = 'Lưu', onSubmit, onDe
   return m;
 }
 
+// ================= cài app lên màn hình chính (PWA) =================
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('Đã cài app lên màn hình chính'); });
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installDismissed = () => { try { return localStorage.getItem('install-dismissed') === '1'; } catch { return false; } };
+function installBanner() {
+  if (DEMO || isStandalone() || installDismissed()) return '';
+  return `<div class="card install-card"><div style="display:flex;gap:12px;align-items:center"><img src="/icon-192.png" alt="" width="44" height="44" style="border-radius:12px">
+    <div style="flex:1"><b>Cài app lên điện thoại</b><div class="small muted">Mở nhanh từ màn hình chính, toàn màn hình như app thật. Miễn phí.</div></div></div>
+    <div class="btn-row" style="margin-top:10px"><button class="btn sm secondary" data-install-skip>Để sau</button><button class="btn sm" data-install>${icon('download')} Cài app</button></div></div>`;
+}
+function bindInstall(root) {
+  $$('[data-install]', root).forEach((b) => (b.onclick = installApp));
+  $$('[data-install-skip]', root).forEach((b) => (b.onclick = () => { try { localStorage.setItem('install-dismissed', '1'); } catch { } b.closest('.install-card')?.remove(); }));
+}
+async function installApp() {
+  if (isStandalone()) return toast('App đã được cài – bạn đang mở từ màn hình chính');
+  if (installEvt) {
+    installEvt.prompt();
+    const r = await installEvt.userChoice.catch(() => null);
+    installEvt = null;
+    if (r?.outcome === 'accepted') return;
+  }
+  const step = (n, t) => `<div class="row" style="padding:10px 0"><div class="avatar" style="background:var(--accent);width:30px;height:30px;font-size:13px">${n}</div><div class="grow">${t}</div></div>`;
+  const ios = isIOS();
+  const inSafari = ios && /Safari/i.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS|Zalo|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+  modal({
+    title: 'Cài app lên màn hình chính',
+    body: ios
+      ? `${inSafari ? '' : `<div class="warn-box" style="margin:0 0 10px">Trên iPhone cần mở bằng <b>Safari</b>. Hãy copy link rồi dán vào Safari.</div><button class="btn secondary block" data-copy-link style="margin-bottom:10px">${icon('copy')} Copy link app</button>`}
+        ${step(1, 'Bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên lên) ở thanh dưới của Safari')}${step(2, 'Kéo xuống, chọn <b>Thêm vào MH chính</b>')}${step(3, 'Bấm <b>Thêm</b> ở góc trên bên phải')}`
+      : `${step(1, 'Mở link app bằng <b>Chrome</b> (nếu đang mở trong Zalo/Messenger, chọn "Mở bằng trình duyệt")')}${step(2, 'Bấm dấu <b>⋮</b> ở góc trên bên phải')}${step(3, 'Chọn <b>Cài đặt ứng dụng</b> hoặc <b>Thêm vào màn hình chính</b> → <b>Cài đặt</b>')}`,
+  }).el.querySelector('[data-copy-link]')?.addEventListener('click', () => copy(origin, 'Đã copy link – dán vào Safari'));
+}
+
 // ================= khung app =================
 const ADMIN_TABS = [['#/', 'home', 'Tổng quan'], ['#/calendar', 'calendar', 'Lịch'], ['#/shows', 'camera', 'Show'], ['#/team', 'users', 'Ekip'], ['#/more', 'grid', 'Thêm']];
 const MEMBER_TABS = [['#/', 'home', 'Việc của tôi'], ['#/calendar', 'calendar', 'Lịch'], ['#/mypay', 'wallet', 'Thu nhập'], ['#/account', 'user', 'Tài khoản']];
@@ -358,6 +395,7 @@ async function dashboardAdmin() {
       <button class="stat" data-href="#/inventory?tab=rentals"><div class="l">Đồ đang cho thuê</div><div class="v">${st.rentals_out}</div><div class="x">Giữ cọc ${moneyShort(st.deposit_holding)}</div></button>
       <button class="stat" data-href="#/payroll"><div class="l">Lương ekip tháng</div><div class="v">${moneyShort(st.payroll_total)}</div><div class="x">Đã trả ${moneyShort(st.payroll_paid)}</div></button>
     </div>
+    ${installBanner()}
     <div class="quick">
       <button data-do="show">${icon('camera')}Thêm show</button>
       <button data-href="#/calendar">${icon('calendar')}Lịch</button>
@@ -371,6 +409,7 @@ async function dashboardAdmin() {
     <div class="section-title"><h2>Sắp tới (14 ngày)</h2><button class="link" data-href="#/shows">Xem tất cả</button></div>
     ${showList(d.upcoming, 'Không có show nào sắp tới')}`;
   $$('[data-go]', view()).forEach((b) => (b.onclick = () => (b.dataset.go.startsWith('pay:') ? paymentModal(Number(b.dataset.go.slice(4))) : go(b.dataset.go))));
+  bindInstall(view());
 }
 const badgeText = (map, k) => (map[k] || [k])[0];
 
@@ -387,9 +426,11 @@ async function dashboardMember() {
       <div class="list">${invites.map((s) => `<div class="row" style="flex-wrap:wrap"><div class="grow"><div class="t">${esc(s.title)}</div>
         <div class="s">${fmtDateLong(s.date)} ${esc(timeRange(s))} · ${esc(s.my_assignment.role || '')} · ${money(s.my_assignment.fee)}</div></div>
         <div class="btn-row" style="width:100%"><button class="btn sm danger" data-resp="declined" data-id="${s.my_assignment.id}">Từ chối</button><button class="btn sm success" data-resp="accepted" data-id="${s.my_assignment.id}">${icon('check')} Nhận show</button><button class="btn sm secondary" data-href="#/show/${s.id}">Chi tiết</button></div></div>`).join('')}</div>` : ''}
+    ${installBanner()}
     <div class="section-title"><h2>Lịch sắp tới của tôi</h2></div>
     ${showList(d.upcoming, 'Chưa có show nào được giao')}`;
   bindRespond(view());
+  bindInstall(view());
 }
 function bindRespond(root) {
   $$('[data-resp]', root).forEach((b) => (b.onclick = async () => {
@@ -1055,8 +1096,10 @@ ROUTES.more = async () => {
     <div class="section-title"><h2>Tài khoản</h2></div>
     <div class="list"><a class="row" href="#/account">${avatar(S.user.name, S.user.id)}<div class="grow"><div class="t">${esc(S.user.name)}</div><div class="s">@${esc(S.user.username)} · Quản lý</div></div>${icon('chevron', 'muted')}</a>
       ${DEMO ? '' : `<a class="row" href="/api/export" download>${icon('download')}<div class="grow"><div class="t">Sao lưu dữ liệu (JSON)</div></div></a>`}
+${DEMO ? '' : `<button class="row" data-install>${icon('download')}<div class="grow"><div class="t">Cài app lên màn hình chính</div><div class="s">${isStandalone() ? 'Đã cài' : 'Miễn phí, dùng như app thật'}</div></div>${icon('chevron', 'muted')}</button>`}
       <button class="row" id="logout" style="color:var(--red)">${icon('logout')}<div class="grow"><div class="t" style="color:var(--red)">Đăng xuất</div></div></button></div>`;
   $('#logout').onclick = logout;
+  bindInstall(view());
 };
 async function logout() { await api('/logout', { body: {} }).catch(() => { }); S.user = null; renderLogin(); }
 
@@ -1090,8 +1133,9 @@ ROUTES.account = async () => {
   view().innerHTML = `<div class="card" style="display:flex;gap:12px;align-items:center">${avatar(S.user.name, S.user.id)}<div><b>${esc(S.user.name)}</b><div class="small muted">@${esc(S.user.username)} · ${isAdmin() ? 'Quản lý' : 'Thành viên ekip'}</div></div></div>
     <div class="list"><button class="row" data-a="profile">${icon('user')}<div class="grow"><div class="t">Thông tin cá nhân</div><div class="s">Tên, SĐT, tài khoản nhận lương</div></div>${icon('chevron', 'muted')}</button>
     <button class="row" data-a="pw">${icon('sliders')}<div class="grow"><div class="t">Đổi mật khẩu</div></div>${icon('chevron', 'muted')}</button>
+${DEMO ? '' : `<button class="row" data-install>${icon('download')}<div class="grow"><div class="t">Cài app lên màn hình chính</div><div class="s">${isStandalone() ? 'Đã cài' : 'Miễn phí, dùng như app thật'}</div></div>${icon('chevron', 'muted')}</button>`}
     <button class="row" data-a="logout">${icon('logout')}<div class="grow"><div class="t" style="color:var(--red)">Đăng xuất</div></div></button></div>
-    <p class="small muted" style="text-align:center">Mẹo: trên điện thoại, chọn "Thêm vào màn hình chính" để dùng như app.</p>`;
+`;
   const acts = {
     profile: () => formModal({
       title: 'Thông tin cá nhân', values: S.user,
@@ -1105,6 +1149,7 @@ ROUTES.account = async () => {
     logout,
   };
   $$('[data-a]', view()).forEach((b) => (b.onclick = acts[b.dataset.a]));
+  bindInstall(view());
 };
 
 // Trang khách hàng xem (bản demo mở trong app để thử ký hợp đồng / quét QR)
