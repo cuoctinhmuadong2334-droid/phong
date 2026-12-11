@@ -40,7 +40,7 @@ const ready = (async () => {
   await app.ready;
   const st = await dispatch('GET', '/api/setup-status');
   if (st.body.needsSetup) {
-    await dispatch('POST', '/api/setup', { studio_name: 'Phong Studio (demo)', name: 'Phong', username: 'phong', password: '123456', demo: true });
+    await dispatch('POST', '/api/register', { mode: 'studio', studio_name: 'Phong Studio (demo)', name: 'Phong', username: 'phong', password: '123456', demo: true });
   }
 })();
 
