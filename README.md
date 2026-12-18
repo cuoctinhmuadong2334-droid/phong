@@ -28,6 +28,7 @@ npm install
 | `npm run build:denoise` | Render motion logo Denoise 15 giây, ngang 16:9, 60fps ra `out/denoise-16x9.mp4` |
 | `npm run build:chalpha-voice` | Render motion theo lời đọc của Tùng (~18,4 giây) ra `out/chalpha-voice.mp4` |
 | `npm run build:chalpha-story` | Render video ghép liền mạch (khớp gối + key visual, ~19 giây) ra `out/chalpha-story.mp4` |
+| `npm run build:chalpha-fortigel` | Video CH-Alpha PLUS theo lời mới (FORTIGEL® 5.000mg, tầm xuân, ~21,5 giây, có phụ đề chạy chữ) ra `out/chalpha-fortigel.mp4`. Lời và mốc giây ở `src/chalpha/fortigelVoiceover.ts` |
 | `npm run lint` | Kiểm tra TypeScript |
 | `npm run upgrade` | Nâng cấp Remotion |
 
@@ -45,6 +46,7 @@ npm install
   - `Joint.tsx` – minh họa khớp gối: sụn mòn → sụn phục hồi, hạt collagen, vùng viêm
   - `Scenes.tsx` – 4 cảnh: mở đầu, giới thiệu sản phẩm, công dụng, kêu gọi mua
   - `StatsPromo.tsx` – bản thứ hai: ống thuốc tách nền (`public/chalpha/ampoule.png`) + số liệu 42% / 45% / 88% chuyển động
+  - `FortigelPromo.tsx` – bản làm lại theo lời mới: key visual nhập khẩu từ Đức → 5.000 mg FORTIGEL® + tái tạo màng sụn → collagen type II → vỏ quả tầm xuân (ảnh `public/chalpha/rosehip.jpg`) dập tắt sưng viêm, không đau dạ dày → thẻ kết có nút đặt hàng
   - `StoryPromo.tsx` – video ghép liền mạch: mở đầu khớp gối đau → key visual giới thiệu sản phẩm → công dụng (sụn phục hồi) → quay lại key visual với thành phần + nút đặt hàng
   - `VoicePromo.tsx` – motion theo lời đọc: khiên bảo vệ khớp → key visual + FORTIGEL® → collagen type II / bôi trơn → vung vợt pickleball → nút đặt hàng
   - `voiceover.ts` – lời đọc và mốc giây từng câu (phụ đề karaoke); gán `VOICE_FILE` khi có file giọng đọc

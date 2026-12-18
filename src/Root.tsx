@@ -12,6 +12,7 @@ import {
   ErrorReturnText,
 } from "./captext/ErrorReturnText";
 import { HelloWorld } from "./HelloWorld";
+import { ChAlphaFortigelPromo, CH_ALPHA_FORTIGEL_DURATION } from "./chalpha/FortigelPromo";
 import { LESSON_FPS, LESSON_SECONDS, LessonTitleAlpha } from "./captext/LessonTitle";
 import { JerseyShowcase, SHOWCASE_DURATION } from "./jersey/JerseyShowcase";
 
@@ -107,6 +108,14 @@ export const RemotionRoot: React.FC = () => {
         component={LessonTitleAlpha}
         durationInFrames={Math.round(LESSON_SECONDS * LESSON_FPS)}
         fps={LESSON_FPS}
+        width={1080}
+        height={1920}
+      />
+      <Composition
+        id="ChAlphaFortigel"
+        component={ChAlphaFortigelPromo}
+        durationInFrames={CH_ALPHA_FORTIGEL_DURATION}
+        fps={30}
         width={1080}
         height={1920}
       />

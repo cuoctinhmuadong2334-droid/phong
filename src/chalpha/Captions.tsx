@@ -1,7 +1,7 @@
 import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { bodyFont } from "../fonts";
 import { clamp } from "./Scenes";
-import { CUES } from "./voiceover";
+import { CUES, type Cue } from "./voiceover";
 
 const HIGHLIGHT = "#ffd21f";
 
@@ -20,11 +20,11 @@ const keywordMask = (words: string[], keywords: string[]) => {
 };
 
 /** Karaoke-style subtitles: each word lights up as it is read. */
-export const Captions: React.FC<{ top?: number }> = ({ top = 1470 }) => {
+export const Captions: React.FC<{ top?: number; cues?: Cue[] }> = ({ top = 1470, cues = CUES }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = frame / fps;
-  const cue = CUES.find((c) => t >= c.start - 0.1 && t < c.end + 0.15);
+  const cue = cues.find((c) => t >= c.start - 0.1 && t < c.end + 0.15);
   if (!cue) return null;
 
   const words = cue.text.split(" ");

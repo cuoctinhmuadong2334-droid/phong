@@ -303,7 +303,12 @@ const Benefits: React.FC = () => {
 };
 
 // Ingredient chips in the empty sky between the headline and the product.
-export const KvIngredients: React.FC<{ start: number }> = ({ start }) => {
+export const KvIngredients: React.FC<{
+  start: number;
+  items?: string[];
+  label?: string;
+  prefix?: string;
+}> = ({ start, items = CONTENT.ingredients, label: heading = "THÀNH PHẦN", prefix = "+ " }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const label = spring({ frame: frame - start, fps, config: { damping: 200 } });
@@ -331,10 +336,10 @@ export const KvIngredients: React.FC<{ start: number }> = ({ start }) => {
           transform: `translateY(${interpolate(label, [0, 1], [20, 0])}px)`,
         }}
       >
-        THÀNH PHẦN
+        {heading}
       </div>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 18 }}>
-        {CONTENT.ingredients.map((item, i) => {
+        {items.map((item, i) => {
           const t = spring({ frame: frame - start - 6 - i * 6, fps, config: { damping: 14 } });
           return (
             <div
@@ -351,7 +356,8 @@ export const KvIngredients: React.FC<{ start: number }> = ({ start }) => {
                 transform: `translateY(${interpolate(t, [0, 1], [30, 0])}px) scale(${interpolate(t, [0, 1], [0.9, 1])})`,
               }}
             >
-              + {item}
+              {prefix}
+              {item}
             </div>
           );
         })}

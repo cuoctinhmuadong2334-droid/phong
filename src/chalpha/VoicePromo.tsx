@@ -37,7 +37,7 @@ const GLINTS: [x: number, y: number][] = [
   [226, 1037],
 ];
 
-const Heading: React.FC<{ small: string; big: string; at: number; until?: number }> = ({
+export const Heading: React.FC<{ small: string; big: string; at: number; until?: number }> = ({
   small,
   big,
   at,
