@@ -272,24 +272,179 @@ const CollagenScene: React.FC = () => {
 
 // ---------------------------------------------------------------------------------------
 // D. Rosehip peel: calms the swelling very gently, and no stomach worries.
-const Stomach: React.FC<{ size: number }> = ({ size }) => (
-  <svg width={size} height={size * 1.1} viewBox="0 0 300 330" style={{ overflow: "visible" }}>
+// Soft anatomical stomach: oesophagus on top, fundus bulging left, greater curvature below,
+// lesser curvature on the right, antrum narrowing to the pylorus and the start of the duodenum.
+const STOMACH_BODY =
+  "M132 92 C70 72 12 132 16 214 C20 312 96 380 192 378 C268 376 322 334 330 276 L330 238 C304 224 258 212 234 176 C216 150 208 118 176 92 Z";
+
+const Stomach: React.FC<{ size: number; calm?: number }> = ({ size, calm = 0 }) => (
+  <svg
+    width={size}
+    height={(size * 400) / 420}
+    viewBox="0 0 420 400"
+    style={{
+      overflow: "visible",
+      filter: calm > 0.01 ? `drop-shadow(0 0 ${26 * calm}px rgba(143,211,255,${0.85 * calm}))` : undefined,
+    }}
+  >
     <defs>
-      <linearGradient id="st-fill" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor="#ffb0a8" />
-        <stop offset="1" stopColor="#e0605f" />
+      <radialGradient id="st-body" gradientUnits="userSpaceOnUse" cx="150" cy="190" r="250">
+        <stop offset="0" stopColor="#ffd3c6" />
+        <stop offset="0.5" stopColor="#f5958f" />
+        <stop offset="1" stopColor="#cb4f66" />
+      </radialGradient>
+      <linearGradient id="st-tube" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stopColor="#ffc9b0" />
+        <stop offset="1" stopColor="#f59a80" />
       </linearGradient>
+      <clipPath id="st-clip">
+        <path d={STOMACH_BODY} />
+      </clipPath>
+      <filter id="st-inner" x="-20%" y="-20%" width="140%" height="140%">
+        <feFlood floodColor="#7a1f3a" floodOpacity="0.6" />
+        <feComposite in2="SourceAlpha" operator="out" />
+        <feGaussianBlur stdDeviation="14" />
+        <feComposite in2="SourceAlpha" operator="in" />
+        <feBlend in2="SourceGraphic" />
+      </filter>
+      <filter id="st-blur6">
+        <feGaussianBlur stdDeviation="6" />
+      </filter>
     </defs>
-    <path
-      d="M118 12 C118 52 128 70 156 84 C222 78 282 120 282 196 C282 272 214 318 148 316 C70 314 18 270 18 204 C18 150 66 128 100 112 C84 94 84 50 84 12 Z"
-      fill="url(#st-fill)"
-      stroke="white"
-      strokeWidth="9"
-      strokeLinejoin="round"
-    />
-    <path d="M62 190 C70 160 100 144 132 148" fill="none" stroke="rgba(255,255,255,0.6)" strokeWidth="10" strokeLinecap="round" />
+
+    {/* oesophagus */}
+    <rect x="128" y="0" width="48" height="104" rx="8" fill="url(#st-tube)" />
+    <rect x="128" y="0" width="12" height="104" rx="6" fill="rgba(255,255,255,0.35)" />
+    {/* duodenum */}
+    <path d="M326 257 C372 257 396 214 384 160" fill="none" stroke="#cf6a66" strokeWidth="46" strokeLinecap="round" />
+    <path d="M326 257 C372 257 396 214 384 160" fill="none" stroke="url(#st-tube)" strokeWidth="38" strokeLinecap="round" />
+    <path d="M330 247 C366 247 384 214 376 168" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="8" strokeLinecap="round" />
+
+    {/* stomach body */}
+    <g filter="url(#st-inner)">
+      <path d={STOMACH_BODY} fill="url(#st-body)" />
+    </g>
+    <g clipPath="url(#st-clip)">
+      {[
+        "M30 150 C80 120 120 180 170 150 S250 160 300 222",
+        "M18 208 C70 182 120 244 182 208 S268 234 322 272",
+        "M26 266 C80 244 132 306 196 274 S282 296 326 318",
+        "M64 326 C116 306 158 350 220 330 S292 338 322 352",
+        "M66 108 C106 96 138 136 188 122",
+      ].map((d, i) => (
+        <g key={i}>
+          <path d={d} fill="none" stroke="rgba(110,25,50,0.16)" strokeWidth="9" strokeLinecap="round" transform="translate(0 7)" />
+          <path d={d} fill="none" stroke="rgba(255,255,255,0.2)" strokeWidth="8" strokeLinecap="round" />
+        </g>
+      ))}
+      {/* faint vessels along the greater curvature */}
+      <path d="M34 196 C28 262 62 336 132 366" fill="none" stroke="#a8324f" strokeWidth="3.5" opacity="0.4" />
+      <path d="M32 236 C52 250 70 262 84 262 M48 300 C70 304 86 312 102 324" fill="none" stroke="#a8324f" strokeWidth="2.5" opacity="0.35" />
+      {/* soothing blue tint once the rosehip has arrived */}
+      <path d={STOMACH_BODY} fill={`rgba(143,211,255,${0.3 * calm})`} />
+    </g>
+    <path d={STOMACH_BODY} fill="none" stroke="rgba(255,255,255,0.5)" strokeWidth="3" strokeLinejoin="round" />
+    <path d="M322 236 C336 248 336 268 322 280" fill="none" stroke="#b9485a" strokeWidth="7" strokeLinecap="round" opacity="0.6" />
+    {/* glossy highlight on the fundus */}
+    <ellipse cx="92" cy="146" rx="38" ry="16" transform="rotate(-38 92 146)" fill="white" opacity="0.55" filter="url(#st-blur6)" />
+    <circle cx="60" cy="176" r="6" fill="white" opacity="0.7" />
   </svg>
 );
+
+/** One rosehip: red-orange berry with a brown calyx and a small leaf. */
+const Rosehip: React.FC<{ size: number }> = ({ size }) => (
+  <svg width={size} height={size * 1.4} viewBox="-30 -42 60 84" style={{ overflow: "visible" }}>
+    <defs>
+      <radialGradient id="rh-body" cx="0.35" cy="0.3" r="0.9">
+        <stop offset="0" stopColor="#ff8a5c" />
+        <stop offset="0.55" stopColor="#e8283a" />
+        <stop offset="1" stopColor="#a50f26" />
+      </radialGradient>
+    </defs>
+    <path d="M0 -30 C6 -42 14 -44 20 -40 C14 -38 8 -34 0 -30 Z" fill="#4f9d3b" />
+    <path d="M0 -26 L0 -34" stroke="#5a3b1a" strokeWidth="3" strokeLinecap="round" />
+    <ellipse cx="0" cy="4" rx="22" ry="30" fill="url(#rh-body)" stroke="rgba(90,0,15,0.5)" strokeWidth="1.5" />
+    <g fill="#4a2a14">
+      <circle cx="0" cy="-24" r="5" />
+      {[-60, -30, 0, 30, 60].map((a) => (
+        <rect key={a} x="-1.5" y="-33" width="3" height="9" rx="1.5" transform={`rotate(${a} 0 -24)`} />
+      ))}
+    </g>
+    <ellipse cx="-9" cy="-6" rx="5" ry="11" fill="white" opacity="0.5" transform="rotate(12 -9 -6)" />
+  </svg>
+);
+
+const BERRIES: { from: [number, number]; at: number; spin: number }[] = [
+  { from: [110, 430], at: 142, spin: -160 },
+  { from: [980, 470], at: 147, spin: 200 },
+  { from: [150, 1090], at: 152, spin: 140 },
+  { from: [950, 1060], at: 157, spin: -220 },
+];
+const BERRY_FLIGHT = 18;
+const STOMACH_C = { x: 540, y: 830 };
+
+const FlyingRosehips: React.FC = () => {
+  const frame = useCurrentFrame();
+  return (
+    <>
+      {BERRIES.map((b, i) => {
+        const p = (frame - b.at) / BERRY_FLIGHT;
+        if (p < 0 || p > 1) return null;
+        const e = Easing.in(Easing.quad)(p);
+        const cx = (b.from[0] + STOMACH_C.x) / 2;
+        const cy = Math.min(b.from[1], STOMACH_C.y) - 200; // arc over the top
+        const x = (1 - e) * (1 - e) * b.from[0] + 2 * (1 - e) * e * cx + e * e * STOMACH_C.x;
+        const y = (1 - e) * (1 - e) * b.from[1] + 2 * (1 - e) * e * cy + e * e * STOMACH_C.y;
+        const scale = 1.1 - 0.75 * e;
+        return (
+          <div
+            key={i}
+            style={{
+              position: "absolute",
+              left: x - 36,
+              top: y - 50,
+              transform: `rotate(${b.spin * p}deg) scale(${scale})`,
+              opacity: interpolate(p, [0, 0.12, 0.85, 1], [0, 1, 1, 0], clamp),
+              filter: "drop-shadow(0 8px 10px rgba(0,0,0,0.35))",
+            }}
+          >
+            <Rosehip size={72} />
+          </div>
+        );
+      })}
+    </>
+  );
+};
+
+/** Small light dots that drift up from the calmed stomach. */
+const CalmDots: React.FC<{ from: number }> = ({ from }) => {
+  const frame = useCurrentFrame();
+  return (
+    <>
+      {new Array(9).fill(0).map((_, i) => {
+        const t = frame - from - i * 3;
+        if (t < 0 || t > 40) return null;
+        const x = 540 - 150 + ((i * 97) % 300);
+        return (
+          <div
+            key={i}
+            style={{
+              position: "absolute",
+              left: x + Math.sin(t / 5 + i) * 10,
+              top: STOMACH_C.y + 60 - t * 5.5,
+              width: 10 + (i % 3) * 4,
+              height: 10 + (i % 3) * 4,
+              borderRadius: "50%",
+              background: "rgba(200,235,255,0.9)",
+              boxShadow: "0 0 14px rgba(143,211,255,0.9)",
+              opacity: Math.sin((Math.PI * t) / 40),
+            }}
+          />
+        );
+      })}
+    </>
+  );
+};
 
 const RosehipScene: React.FC = () => {
   const frame = useCurrentFrame();
@@ -305,7 +460,9 @@ const RosehipScene: React.FC = () => {
   const health = 0.6;
   // phase 3: stomach with a check
   const sIn = spring({ frame: frame - 136, fps, config: { damping: 12 } });
-  const check = spring({ frame: frame - 156, fps, config: { damping: 9 } });
+  const check = spring({ frame: frame - 168, fps, config: { damping: 9 } });
+  const calm = rise(frame, 160, 22);
+  const breathe = frame > 150 ? 0.022 * Math.sin((frame - 150) / 7) * rise(frame, 150, 20) : 0;
   const glow = 0.5 + 0.5 * Math.sin(frame / 7);
   const cardScale = 1 - 0.27 * dock;
   return (
@@ -381,10 +538,10 @@ const RosehipScene: React.FC = () => {
           <div
             style={{
               position: "absolute",
-              left: 540 - 260,
-              top: 560,
-              width: 520,
-              height: 520,
+              left: STOMACH_C.x - 270,
+              top: STOMACH_C.y - 270,
+              width: 540,
+              height: 540,
               borderRadius: "50%",
               border: "6px solid rgba(143,211,255,0.9)",
               boxShadow: `0 0 ${40 + 30 * glow}px rgba(143,211,255,0.7), inset 0 0 ${40 + 30 * glow}px rgba(143,211,255,0.4)`,
@@ -394,20 +551,23 @@ const RosehipScene: React.FC = () => {
           <div
             style={{
               position: "absolute",
-              left: 540 - 175,
-              top: 575,
-              transform: `scale(${0.6 + 0.4 * sIn})`,
+              left: STOMACH_C.x - 195,
+              top: STOMACH_C.y - 185,
+              transform: `scale(${(0.6 + 0.4 * sIn) * (1 + breathe)})`,
               transformOrigin: "50% 50%",
-              filter: "drop-shadow(0 12px 18px rgba(0,0,0,0.4))",
+              filter: "drop-shadow(0 14px 20px rgba(0,0,0,0.4))",
             }}
           >
-            <Stomach size={350} />
+            <Stomach size={390} calm={calm} />
           </div>
+          <FlyingRosehips />
+          <HealBurst cx={STOMACH_C.x} cy={STOMACH_C.y} at={[160, 165, 170, 175]} />
+          <CalmDots from={168} />
           <div
             style={{
               position: "absolute",
-              left: 540 + 70,
-              top: 880,
+              left: STOMACH_C.x + 110,
+              top: STOMACH_C.y + 120,
               width: 150,
               height: 150,
               borderRadius: "50%",
@@ -431,7 +591,6 @@ const RosehipScene: React.FC = () => {
               />
             </svg>
           </div>
-          <HealBurst cx={540} cy={820} at={[156]} />
         </div>
       )}
     </AbsoluteFill>
